@@ -43,6 +43,14 @@ class TokenStore(context: Context) {
         get() = prefs.getBoolean(KEY_DEV_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_DEV_MODE, value).apply()
 
+    var themeMode: String
+        get() = prefs.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM
+        set(value) = prefs.edit().putString(KEY_THEME_MODE, value).apply()
+
+    var openLinksInApp: Boolean
+        get() = prefs.getBoolean(KEY_OPEN_IN_APP, true)
+        set(value) = prefs.edit().putBoolean(KEY_OPEN_IN_APP, value).apply()
+
     fun isLoggedIn(): Boolean = accessToken.isNotBlank()
 
     fun clearSession() {
@@ -61,6 +69,12 @@ class TokenStore(context: Context) {
         private const val KEY_PKCE_STATE = "pkce_state"
         private const val KEY_ENABLED_AGENTS = "enabled_agents"
         private const val KEY_DEV_MODE = "developer_mode"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_OPEN_IN_APP = "open_links_in_app"
+
+        const val THEME_SYSTEM = "system"
+        const val THEME_LIGHT = "light"
+        const val THEME_DARK = "dark"
 
         val DEFAULT_AGENTS = setOf(
             "market",

@@ -20,7 +20,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.ShowChart
@@ -29,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +61,8 @@ import com.arthasutra.app.data.ArthaSutraApi
 fun LoginScreen(
     isLoading: Boolean,
     statusMessage: String,
+    themeMode: String,
+    onOpenThemeSettings: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onPasswordLogin: (email: String, password: String) -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -65,28 +71,44 @@ fun LoginScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
+    val themeIcon = when (themeMode) {
+        "light" -> Icons.Rounded.LightMode
+        "dark" -> Icons.Rounded.DarkMode
+        else -> Icons.Rounded.BrightnessAuto
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        IconButton(
+            onClick = onOpenThemeSettings,
             modifier = Modifier
-                .size(92.dp)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF10B981)))),
-            contentAlignment = Alignment.Center,
+                .align(Alignment.TopEnd)
+                .padding(top = 12.dp, end = 12.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.ShowChart,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(48.dp),
-            )
+            Icon(themeIcon, contentDescription = "Theme settings")
         }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(92.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF10B981)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ShowChart,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(48.dp),
+                )
+            }
 
         Spacer(Modifier.height(16.dp))
         Text(
@@ -198,6 +220,7 @@ fun LoginScreen(
         TextButton(onClick = { onOpenUrl("${ArthaSutraApi.baseUrl()}/register/google") }) {
             Text("Create account in browser", style = MaterialTheme.typography.labelMedium)
         }
+    }
     }
 }
 

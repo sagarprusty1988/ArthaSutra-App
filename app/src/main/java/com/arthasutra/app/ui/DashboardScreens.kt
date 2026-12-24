@@ -24,14 +24,20 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.ShowChart
@@ -142,11 +148,71 @@ private fun AiAppTile(
 }
 
 @Composable
+fun ThemeModeSelector(
+    themeMode: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = listOf(
+        Triple("system", "System", Icons.Rounded.BrightnessAuto),
+        Triple("light", "Light", Icons.Rounded.LightMode),
+        Triple("dark", "Dark", Icons.Rounded.DarkMode),
+    )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        options.forEach { (key, label, icon) ->
+            val selected = themeMode == key
+            val containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            }
+            val contentColor = if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Surface(
+                onClick = { onSelect(key) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                color = containerColor,
+            ) {
+                Column(
+                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = contentColor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ProfileTab(
     userId: String,
     alertsStatus: JSONObject,
     memoryJson: JSONObject,
     kiteConnected: Boolean,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    openLinksInApp: Boolean,
+    onToggleOpenLinksInApp: (Boolean) -> Unit,
     developerMode: Boolean,
     onToggleDeveloperMode: (Boolean) -> Unit,
     enabledAgents: Set<String>,
@@ -344,6 +410,35 @@ fun ProfileTab(
             }
         }
 
+        // Gemini-style Appearance & Basic Settings Card
+        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    IconBadge(Icons.Rounded.Palette, Color(0xFF3B82F6), Color(0xFF3B82F6))
+                    Column {
+                        Text("Theme & Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Light, Dark or match your phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                ThemeModeSelector(themeMode = themeMode, onSelect = onThemeModeChange)
+                HorizontalDivider(modifier = Modifier.padding(top = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        IconBadge(Icons.Rounded.Language, Color(0xFF0EA5E9), Color(0xFF0EA5E9))
+                        Column {
+                            Text("Open links in app", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Faster browsing without leaving ArthaSutra", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Switch(checked = openLinksInApp, onCheckedChange = onToggleOpenLinksInApp)
+                }
+            }
+        }
+
         // Developer Mode Toggle Card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -427,6 +522,8 @@ fun ProfileTab(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
+            Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.padding(horizontal = 4.dp))
             Text("Sign Out")
         }
     }

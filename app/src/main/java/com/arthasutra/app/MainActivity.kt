@@ -1,51 +1,104 @@
 package com.arthasutra.app
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.data.TokenStore
 import com.arthasutra.app.ui.HistoryTab
 import com.arthasutra.app.ui.KiteSyncTab
 import com.arthasutra.app.ui.LoginScreen
 import com.arthasutra.app.ui.ProfileTab
+import com.arthasutra.app.ui.ThemeModeSelector
 import com.arthasutra.app.ui.WatchlistTab
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+
+private val ArthaSutraLightScheme = lightColorScheme(
+    primary = Color(0xFF0B57D0),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD3E3FD),
+    onPrimaryContainer = Color(0xFF041E49),
+    background = Color(0xFFF8FAFC),
+    onBackground = Color(0xFF0F172A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0F172A),
+    surfaceVariant = Color(0xFFEEF2F6),
+    onSurfaceVariant = Color(0xFF475569),
+)
+
+private val ArthaSutraDarkScheme = darkColorScheme(
+    primary = Color(0xFFA8C7FA),
+    onPrimary = Color(0xFF062E6F),
+    primaryContainer = Color(0xFF0842A0),
+    onPrimaryContainer = Color(0xFFD3E3FD),
+    background = Color(0xFF131314),
+    onBackground = Color(0xFFE3E3E3),
+    surface = Color(0xFF1E1F20),
+    onSurface = Color(0xFFE3E3E3),
+    surfaceVariant = Color(0xFF2B2C2F),
+    onSurfaceVariant = Color(0xFFC4C7C5),
+)
 
 class MainActivity : ComponentActivity() {
     private lateinit var tokenStore: TokenStore
@@ -57,13 +110,58 @@ class MainActivity : ComponentActivity() {
         pendingOAuthUri = intent?.data
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            var themeMode by remember { mutableStateOf(tokenStore.themeMode) }
+            var openLinksInApp by remember { mutableStateOf(tokenStore.openLinksInApp) }
+            val systemDark = isSystemInDarkTheme()
+            val useDark = when (themeMode) {
+                TokenStore.THEME_DARK -> true
+                TokenStore.THEME_LIGHT -> false
+                else -> systemDark
+            }
+            val context = LocalContext.current
+            val colorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                if (useDark) ArthaSutraDarkScheme else ArthaSutraLightScheme
+            }
+
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val window = (view.context as Activity).window
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = colorScheme.surface.toArgb()
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = colorScheme.surface.toArgb()
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !useDark
+                    controller.isAppearanceLightNavigationBars = !useDark
+                }
+            }
+
+            MaterialTheme(colorScheme = colorScheme) {
                 ArthaSutraRoot(
                     tokenStore = tokenStore,
+                    themeMode = themeMode,
+                    onThemeModeChange = { next ->
+                        themeMode = next
+                        tokenStore.themeMode = next
+                    },
+                    openLinksInApp = openLinksInApp,
+                    onToggleOpenLinksInApp = { enabled ->
+                        openLinksInApp = enabled
+                        tokenStore.openLinksInApp = enabled
+                    },
                     pendingOAuthUri = pendingOAuthUri,
                     onClearPendingUri = { pendingOAuthUri = null },
                     onOpenCustomTab = { url -> openCustomTab(url) },
-                    onOpenExternal = { url -> openExternal(url) },
+                    onOpenExternal = { url ->
+                        if (openLinksInApp && url.startsWith("https://")) {
+                            openCustomTab(url)
+                        } else {
+                            openExternal(url)
+                        }
+                    },
                     onCopyText = { label, text -> copyToClipboard(label, text) },
                 )
             }
@@ -102,6 +200,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ArthaSutraRoot(
     tokenStore: TokenStore,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    openLinksInApp: Boolean,
+    onToggleOpenLinksInApp: (Boolean) -> Unit,
     pendingOAuthUri: Uri?,
     onClearPendingUri: () -> Unit,
     onOpenCustomTab: (String) -> Unit,
@@ -115,6 +217,7 @@ fun ArthaSutraRoot(
     var isLoading by remember { mutableStateOf(false) }
     var loginStatus by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showQuickSettings by remember { mutableStateOf(false) }
 
     var userId by remember { mutableStateOf(tokenStore.userId) }
     var alertsStatus by remember { mutableStateOf(JSONObject()) }
@@ -180,7 +283,7 @@ fun ArthaSutraRoot(
             }
             if (code.isNotBlank()) {
                 isLoading = true
-                loginStatus = "Fetching Bearer token..."
+                loginStatus = "Connecting your profile..."
                 val ex = ArthaSutraApi.exchangeOAuthCode(code, tokenStore.pkceVerifier)
                 val tok = ex.json.optString("access_token")
                 if (ex.ok && tok.isNotBlank()) {
@@ -189,7 +292,7 @@ fun ArthaSutraRoot(
                     loginStatus = ""
                     refreshAll()
                 } else {
-                    loginStatus = "Token exchange failed: ${ex.error}"
+                    loginStatus = "Sign-in failed: ${ex.error}"
                 }
                 isLoading = false
             }
@@ -206,7 +309,14 @@ fun ArthaSutraRoot(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             if (isLoggedIn) {
-                TopAppBar(title = { Text("ArthaSutra") })
+                TopAppBar(
+                    title = { Text("ArthaSutra", fontWeight = FontWeight.SemiBold) },
+                    actions = {
+                        IconButton(onClick = { showQuickSettings = true }) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        }
+                    },
+                )
             }
         },
         bottomBar = {
@@ -215,25 +325,25 @@ fun ArthaSutraRoot(
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
+                        icon = { Icon(Icons.Rounded.Person, contentDescription = "Profile") },
                         label = { Text("Profile") },
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.Bookmark, contentDescription = "Watchlist") },
+                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
                         label = { Text("Watchlist") },
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.History, contentDescription = "History") },
+                        icon = { Icon(Icons.Rounded.History, contentDescription = "History") },
                         label = { Text("History") },
                     )
                     NavigationBarItem(
                         selected = selectedTab == 3,
                         onClick = { selectedTab = 3 },
-                        icon = { Icon(Icons.Default.Sync, contentDescription = "Kite Sync") },
+                        icon = { Icon(Icons.Rounded.Sync, contentDescription = "Kite Sync") },
                         label = { Text("Kite Sync") },
                     )
                 }
@@ -245,6 +355,8 @@ fun ArthaSutraRoot(
                 LoginScreen(
                     isLoading = isLoading,
                     statusMessage = loginStatus,
+                    themeMode = themeMode,
+                    onOpenThemeSettings = { showQuickSettings = true },
                     onGoogleSignIn = {
                         val authUrl = ArthaSutraApi.generatePkceAuthorizeUrl(tokenStore)
                         onOpenCustomTab(authUrl)
@@ -257,8 +369,8 @@ fun ArthaSutraRoot(
                             if (res.ok) {
                                 val uid = res.json.optString("userId")
                                 tokenStore.userId = uid
-                                loginStatus = "Account verified ($uid). Complete Google sign-in above to issue your 30-day MCP Bearer token."
-                                snackbar.showSnackbar("Account verified for $uid")
+                                loginStatus = "Account verified ($uid). Tap Sign in with Google above to connect."
+                                snackbar.showSnackbar("Account verified")
                             } else {
                                 loginStatus = res.error
                             }
@@ -274,6 +386,10 @@ fun ArthaSutraRoot(
                         alertsStatus = alertsStatus,
                         memoryJson = memoryJson,
                         kiteConnected = kiteConnected,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
+                        openLinksInApp = openLinksInApp,
+                        onToggleOpenLinksInApp = onToggleOpenLinksInApp,
                         developerMode = developerMode,
                         onToggleDeveloperMode = { enabled ->
                             developerMode = enabled
@@ -298,7 +414,7 @@ fun ArthaSutraRoot(
                                 )
                                 if (r.ok) {
                                     refreshAll()
-                                    snackbar.showSnackbar("Alert config saved")
+                                    snackbar.showSnackbar("Saved")
                                 } else {
                                     snackbar.showSnackbar("Failed: ${r.error}")
                                 }
@@ -314,7 +430,7 @@ fun ArthaSutraRoot(
                                 )
                                 if (r.ok) {
                                     val status = r.json.optString("overallStatus", "sent")
-                                    snackbar.showSnackbar("Alert result: $status")
+                                    snackbar.showSnackbar("Alert: $status")
                                     val arr = r.json.optJSONArray("results")
                                     if (arr != null) {
                                         for (i in 0 until arr.length()) {
@@ -352,7 +468,7 @@ fun ArthaSutraRoot(
                                 val r = ArthaSutraApi.addWatchlist(tokenStore.accessToken, sym, exch, buy, sell, note)
                                 if (r.ok) {
                                     refreshAll()
-                                    snackbar.showSnackbar("Added $sym to watchlist")
+                                    snackbar.showSnackbar("Added $sym")
                                 } else {
                                     snackbar.showSnackbar("Error: ${r.error}")
                                 }
@@ -381,7 +497,7 @@ fun ArthaSutraRoot(
                                 val r = ArthaSutraApi.saveNote(tokenStore.accessToken, sym, title, content)
                                 if (r.ok) {
                                     refreshAll()
-                                    snackbar.showSnackbar("Saved thesis note")
+                                    snackbar.showSnackbar("Note saved")
                                 } else {
                                     snackbar.showSnackbar("Error: ${r.error}")
                                 }
@@ -393,14 +509,14 @@ fun ArthaSutraRoot(
                         userId = userId,
                         kiteConnected = kiteConnected,
                         portfolioJson = portfolioJson,
-                        onSyncFromKite = { scope.launch { refreshAll(); snackbar.showSnackbar("Synced portfolio") } },
+                        onSyncFromKite = { scope.launch { refreshAll(); snackbar.showSnackbar("Synced") } },
                         onConnectKite = onOpenCustomTab,
                         onAddHolding = { sym, qty, avg, exch, asset ->
                             scope.launch {
                                 val r = ArthaSutraApi.saveHolding(tokenStore.accessToken, sym, qty, avg, exch, asset, "")
                                 if (r.ok) {
                                     refreshAll()
-                                    snackbar.showSnackbar("Saved $sym holding")
+                                    snackbar.showSnackbar("Saved $sym")
                                 } else {
                                     snackbar.showSnackbar("Error: ${r.error}")
                                 }
@@ -411,5 +527,60 @@ fun ArthaSutraRoot(
                 }
             }
         }
+    }
+
+    if (showQuickSettings) {
+        AlertDialog(
+            onDismissRequest = { showQuickSettings = false },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Settings", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(
+                        "Appearance",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    ThemeModeSelector(
+                        themeMode = themeMode,
+                        onSelect = onThemeModeChange,
+                    )
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Open links in app", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Use in-app browser", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = openLinksInApp, onCheckedChange = onToggleOpenLinksInApp)
+                    }
+                    if (isLoggedIn) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Developer mode", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text("Show technical details in Profile", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(
+                                checked = developerMode,
+                                onCheckedChange = {
+                                    developerMode = it
+                                    tokenStore.developerMode = it
+                                },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQuickSettings = false }) { Text("Done") }
+            },
+        )
     }
 }
