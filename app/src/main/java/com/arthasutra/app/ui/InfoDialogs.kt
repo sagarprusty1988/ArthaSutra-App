@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
@@ -23,7 +24,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.arthasutra.app.data.ArthaSutraApi
@@ -35,7 +35,7 @@ fun McpInfoDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         icon = {
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
@@ -48,20 +48,20 @@ fun McpInfoDialog(
             Text("What is MCP?", fontWeight = FontWeight.Bold)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Think of MCP (Model Context Protocol) like a safe plug that connects ArthaSutra to AI apps such as Claude, Gemini, and ChatGPT.",
+                    "Think of MCP like a safe plug that connects ArthaSutra to AI apps such as Claude, Gemini, and ChatGPT.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    "• Lets your AI check stock prices, mutual funds & news\n• Reads your watchlist and alerts only after you sign in\n• Asks your permission before saving or sending alerts",
+                    "• Checks stock prices, mutual funds & news\n• Reads your watchlist & alerts only after you sign in\n• Asks your permission before saving or sending alerts",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 HorizontalDivider()
                 Button(
                     onClick = { onOpenUrl(ArthaSutraApi.MCP_DOCS_URL) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Read Simple MCP Guide")
@@ -70,7 +70,7 @@ fun McpInfoDialog(
                 }
                 OutlinedButton(
                     onClick = { onOpenUrl(ArthaSutraApi.APP_DOCS_URL) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("ArthaSutra Guide")
@@ -90,14 +90,17 @@ fun DisclaimerDialog(
     acceptedAt: String = "",
     onDismiss: () -> Unit,
 ) {
+    val colors = semanticColors()
+    val friendlyTime = formatFriendlyTimestamp(acceptedAt)
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         icon = {
             Icon(
                 imageVector = Icons.Rounded.Shield,
                 contentDescription = null,
-                tint = Color(0xFF10B981),
+                tint = colors.green,
                 modifier = Modifier.size(30.dp),
             )
         },
@@ -105,24 +108,33 @@ fun DisclaimerDialog(
             Text("Important Disclaimer", fontWeight = FontWeight.Bold)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     "ArthaSutra is a personal research, tracking, and alert helper built for learning and convenience only.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
-                    "• NOT a SEBI-registered Investment Adviser or Research Analyst.\n• Does NOT give buy/sell tips or place trades for you.\n• Market prices can be delayed — always verify on NSE/BSE or your broker before investing.\n• Investments carry market risk. You remain responsible for your decisions.\n• When you sign up, your profile and disclaimer approval are stored securely on our backend.",
+                    "• NOT a SEBI-registered Investment Adviser or Research Analyst.\n• Does NOT give buy/sell tips or place trades for you.\n• Prices can be delayed — always verify on NSE/BSE or your broker before investing.\n• Investments carry market risk. You remain responsible for your decisions.\n• When you sign up, your profile and disclaimer approval are stored securely on our backend.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (acceptedAt.isNotBlank()) {
+                if (friendlyTime.isNotBlank()) {
                     HorizontalDivider()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = colors.green,
+                            modifier = Modifier.size(18.dp),
+                        )
                         Text(
-                            "Approved on: $acceptedAt",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF10B981),
+                            "Approved on $friendlyTime",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.green,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
