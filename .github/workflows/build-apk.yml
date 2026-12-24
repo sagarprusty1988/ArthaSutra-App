@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -41,3 +44,24 @@ jobs:
         with:
           name: ArthaSutra-App-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish Direct-Download Pre-Release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk ArthaSutra-App-debug.apk
+          SHA=$(sha256sum ArthaSutra-App-debug.apk | awk '{print $1}')
+          NOTES="Latest debug APK from commit \`${{ github.sha }}\` (run \`${{ github.run_id }}\`).
+
+          Direct 1-tap download (no unzip needed) for Android testing.
+          SHA-256: \`${SHA}\`"
+          if gh release view latest-debug >/dev/null 2>&1; then
+            gh release upload latest-debug ArthaSutra-App-debug.apk --clobber
+            gh release edit latest-debug --target "${{ github.sha }}" --notes "$NOTES"
+          else
+            gh release create latest-debug ArthaSutra-App-debug.apk \
+              --target "${{ github.sha }}" \
+              --prerelease \
+              --title "ArthaSutra App (Latest Debug APK)" \
+              --notes "$NOTES"
+          fi
