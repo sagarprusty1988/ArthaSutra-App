@@ -297,15 +297,28 @@ fun ArthaSutraRoot(
         onClearPendingUri()
         if (uri.scheme == "arthasutra" && uri.host == "oauth") {
             val code = uri.getQueryParameter("code").orEmpty()
+            val state = uri.getQueryParameter("state").orEmpty()
             val error = uri.getQueryParameter("error").orEmpty()
             if (error.isNotBlank()) {
+                tokenStore.pkceState = ""
+                tokenStore.pkceVerifier = ""
                 loginStatus = "Google sign-in cancelled: $error"
                 return@LaunchedEffect
             }
+            val expectedState = tokenStore.pkceState
             if (code.isNotBlank()) {
+                if (expectedState.isBlank() || state != expectedState) {
+                    tokenStore.pkceState = ""
+                    tokenStore.pkceVerifier = ""
+                    loginStatus = "Sign-in blocked: OAuth state mismatch. Please try again."
+                    return@LaunchedEffect
+                }
                 isLoading = true
                 loginStatus = "Connecting your profile..."
-                val ex = ArthaSutraApi.exchangeOAuthCode(code, tokenStore.pkceVerifier)
+                val verifier = tokenStore.pkceVerifier
+                tokenStore.pkceState = ""
+                tokenStore.pkceVerifier = ""
+                val ex = ArthaSutraApi.exchangeOAuthCode(code, verifier)
                 val tok = ex.json.optString("access_token")
                 if (ex.ok && tok.isNotBlank()) {
                     tokenStore.accessToken = tok

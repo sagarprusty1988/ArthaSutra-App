@@ -5,8 +5,11 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-class TokenStore(context: Context) {
-    private val prefs: SharedPreferences = run {
+class TokenStore(
+    context: Context,
+    prefsOverride: SharedPreferences? = null,
+) {
+    private val prefs: SharedPreferences = prefsOverride ?: run {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()

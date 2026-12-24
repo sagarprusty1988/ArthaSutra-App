@@ -29,7 +29,10 @@ object ArthaSutraApi {
     const val MCP_DOCS_URL = "https://modelcontextprotocol.io/docs/getting-started/intro"
     const val APP_DOCS_URL = "https://github.com/sagarprusty1988/ArthaSutra-Agent#readme"
 
-    fun baseUrl(): String = BuildConfig.BASE_URL.trimEnd('/')
+    @Volatile
+    internal var baseUrlOverride: String? = null
+
+    fun baseUrl(): String = (baseUrlOverride ?: BuildConfig.BASE_URL).trimEnd('/')
 
     fun generatePkceAuthorizeUrl(store: TokenStore): String {
         val random = SecureRandom()
