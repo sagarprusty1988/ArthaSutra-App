@@ -25,6 +25,8 @@ data class ApiResult(
 
 object ArthaSutraApi {
     const val REDIRECT_URI = "arthasutra://oauth/callback"
+    const val MCP_DOCS_URL = "https://modelcontextprotocol.io/docs/getting-started/intro"
+    const val APP_DOCS_URL = "https://github.com/sagarprusty1988/ArthaSutra-Agent#readme"
 
     fun baseUrl(): String = BuildConfig.BASE_URL.trimEnd('/')
 
@@ -101,12 +103,27 @@ object ArthaSutraApi {
                     rawBody = body,
                 )
             }
+            // Backend /auth/password returns HTTP 200 HTML with <span class="badge">as:...</span>
+            if (status in 200..299) {
+                val badgeMatch = Regex("""<span class="badge">([^<]+)</span>""").find(body)
+                val parsedUser = badgeMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (parsedUser.isNotBlank() || body.contains("profile is active", ignoreCase = true)) {
+                    return@withContext ApiResult(
+                        ok = true,
+                        statusCode = status,
+                        json = JSONObject().put("userId", parsedUser),
+                        rawBody = body,
+                    )
+                }
+            }
+            val errMsg = Regex("""<h3>([^<]+)</h3>""").find(body)?.groupValues?.getOrNull(1)?.trim()
+                ?: "Invalid email or password (HTTP $status)"
             ApiResult(
                 ok = false,
                 statusCode = status,
                 json = JSONObject(),
                 rawBody = body,
-                error = "Invalid email or password (HTTP $status)",
+                error = errMsg,
             )
         } catch (e: Exception) {
             ApiResult(false, 0, JSONObject(), "", e.message ?: "Network error")
@@ -207,6 +224,16 @@ object ArthaSutraApi {
             .put("content", content.trim())
             .put("confirm", true)
         return request("/api/notes", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun recordDisclaimerApproval(token: String, acceptedAtIso: String, version: String = "1.0"): ApiResult {
+        val payload = JSONObject()
+            .put("allowMemory", true)
+            .put("learnedFact", "Accepted ArthaSutra Disclaimer v$version at $acceptedAtIso via Android app")
+            .put("category", "rule")
+            .put("symbol", "DISCLAIMER")
+            .put("confirm", true)
+        return request("/api/memory/preferences", method = "POST", jsonBody = payload, token = token)
     }
 
     suspend fun request(

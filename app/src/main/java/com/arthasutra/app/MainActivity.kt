@@ -73,6 +73,7 @@ import com.arthasutra.app.ui.WatchlistTab
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 
 private val ArthaSutraLightScheme = lightColorScheme(
     primary = Color(0xFF0B57D0),
@@ -230,15 +231,33 @@ fun ArthaSutraRoot(
     var kiteConnected by remember { mutableStateOf(false) }
     var enabledAgents by remember { mutableStateOf(tokenStore.enabledAgents) }
     var developerMode by remember { mutableStateOf(tokenStore.developerMode) }
+    var disclaimerAccepted by remember { mutableStateOf(tokenStore.disclaimerAccepted) }
+    var disclaimerAcceptedAt by remember { mutableStateOf(tokenStore.disclaimerAcceptedAt) }
 
     fun toList(arr: JSONArray?): List<JSONObject> {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
     }
 
+    suspend fun syncDisclaimerIfNeeded(tok: String) {
+        if (disclaimerAccepted && !tokenStore.disclaimerSynced && tok.isNotBlank()) {
+            val stamp = disclaimerAcceptedAt.ifBlank {
+                Instant.now().toString().also {
+                    disclaimerAcceptedAt = it
+                    tokenStore.disclaimerAcceptedAt = it
+                }
+            }
+            val res = ArthaSutraApi.recordDisclaimerApproval(tok, stamp)
+            if (res.ok) {
+                tokenStore.disclaimerSynced = true
+            }
+        }
+    }
+
     suspend fun refreshAll() {
         val tok = tokenStore.accessToken
         if (tok.isBlank()) return
+        syncDisclaimerIfNeeded(tok)
         val stRes = ArthaSutraApi.getAlertsStatus(tok)
         if (stRes.ok) {
             alertsStatus = stRes.json
@@ -356,6 +375,17 @@ fun ArthaSutraRoot(
                     isLoading = isLoading,
                     statusMessage = loginStatus,
                     themeMode = themeMode,
+                    disclaimerAccepted = disclaimerAccepted,
+                    onDisclaimerChange = { accepted ->
+                        disclaimerAccepted = accepted
+                        tokenStore.disclaimerAccepted = accepted
+                        if (accepted) {
+                            val nowIso = Instant.now().toString()
+                            disclaimerAcceptedAt = nowIso
+                            tokenStore.disclaimerAcceptedAt = nowIso
+                            tokenStore.disclaimerSynced = false
+                        }
+                    },
                     onOpenThemeSettings = { showQuickSettings = true },
                     onGoogleSignIn = {
                         val authUrl = ArthaSutraApi.generatePkceAuthorizeUrl(tokenStore)
@@ -364,13 +394,13 @@ fun ArthaSutraRoot(
                     onPasswordLogin = { email, password ->
                         scope.launch {
                             isLoading = true
-                            loginStatus = "Signing in..."
+                            loginStatus = "Creating / verifying your account..."
                             val res = ArthaSutraApi.passwordLogin(email, password)
                             if (res.ok) {
                                 val uid = res.json.optString("userId")
                                 tokenStore.userId = uid
-                                loginStatus = "Account verified ($uid). Tap Sign in with Google above to connect."
-                                snackbar.showSnackbar("Account verified")
+                                loginStatus = "Account saved on backend ($uid). Tap Sign in with Google above to link your alerts & profile."
+                                snackbar.showSnackbar("Account saved")
                             } else {
                                 loginStatus = res.error
                             }
@@ -390,6 +420,7 @@ fun ArthaSutraRoot(
                         onThemeModeChange = onThemeModeChange,
                         openLinksInApp = openLinksInApp,
                         onToggleOpenLinksInApp = onToggleOpenLinksInApp,
+                        disclaimerAcceptedAt = disclaimerAcceptedAt,
                         developerMode = developerMode,
                         onToggleDeveloperMode = { enabled ->
                             developerMode = enabled

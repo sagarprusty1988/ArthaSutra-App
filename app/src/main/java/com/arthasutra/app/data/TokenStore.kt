@@ -51,6 +51,18 @@ class TokenStore(context: Context) {
         get() = prefs.getBoolean(KEY_OPEN_IN_APP, true)
         set(value) = prefs.edit().putBoolean(KEY_OPEN_IN_APP, value).apply()
 
+    var disclaimerAccepted: Boolean
+        get() = prefs.getBoolean(KEY_DISCLAIMER_ACCEPTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_DISCLAIMER_ACCEPTED, value).apply()
+
+    var disclaimerAcceptedAt: String
+        get() = prefs.getString(KEY_DISCLAIMER_AT, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DISCLAIMER_AT, value).apply()
+
+    var disclaimerSynced: Boolean
+        get() = prefs.getBoolean(KEY_DISCLAIMER_SYNCED, false)
+        set(value) = prefs.edit().putBoolean(KEY_DISCLAIMER_SYNCED, value).apply()
+
     fun isLoggedIn(): Boolean = accessToken.isNotBlank()
 
     fun clearSession() {
@@ -59,6 +71,7 @@ class TokenStore(context: Context) {
             .remove(KEY_USER_ID)
             .remove(KEY_PKCE_VERIFIER)
             .remove(KEY_PKCE_STATE)
+            .remove(KEY_DISCLAIMER_SYNCED)
             .apply()
     }
 
@@ -71,6 +84,9 @@ class TokenStore(context: Context) {
         private const val KEY_DEV_MODE = "developer_mode"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_OPEN_IN_APP = "open_links_in_app"
+        private const val KEY_DISCLAIMER_ACCEPTED = "disclaimer_accepted"
+        private const val KEY_DISCLAIMER_AT = "disclaimer_accepted_at"
+        private const val KEY_DISCLAIMER_SYNCED = "disclaimer_synced"
 
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"

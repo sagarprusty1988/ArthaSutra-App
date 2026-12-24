@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Logout
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TrendingDown
@@ -213,6 +215,7 @@ fun ProfileTab(
     onThemeModeChange: (String) -> Unit,
     openLinksInApp: Boolean,
     onToggleOpenLinksInApp: (Boolean) -> Unit,
+    disclaimerAcceptedAt: String,
     developerMode: Boolean,
     onToggleDeveloperMode: (Boolean) -> Unit,
     enabledAgents: Set<String>,
@@ -224,6 +227,9 @@ fun ProfileTab(
     onRefresh: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    var showMcpInfo by remember { mutableStateOf(false) }
+    var showDisclaimer by remember { mutableStateOf(false) }
+
     val channels = alertsStatus.optJSONObject("channels") ?: JSONObject()
     val emailObj = channels.optJSONObject("email") ?: JSONObject()
     val waObj = channels.optJSONObject("whatsapp") ?: JSONObject()
@@ -322,11 +328,28 @@ fun ProfileTab(
         // Pictorial One-Click AI Apps Card
         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    IconBadge(Icons.Rounded.AutoAwesome, Color(0xFF8B5CF6), Color(0xFFA78BFA))
-                    Column {
-                        Text("Connect Your AI App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text("Tap an app to copy setup & open it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        IconBadge(Icons.Rounded.AutoAwesome, Color(0xFF8B5CF6), Color(0xFFA78BFA))
+                        Column {
+                            Text("Connect Your AI App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Powered by MCP • Tap to copy & open", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    IconButton(onClick = { showMcpInfo = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "What is MCP?",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -436,6 +459,57 @@ fun ProfileTab(
                     }
                     Switch(checked = openLinksInApp, onCheckedChange = onToggleOpenLinksInApp)
                 }
+                HorizontalDivider(modifier = Modifier.padding(top = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        IconBadge(Icons.Rounded.Info, Color(0xFF8B5CF6), Color(0xFF8B5CF6))
+                        Column {
+                            Text("What is MCP?", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Simple guide to AI connections", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showMcpInfo = true }) {
+                            Icon(Icons.Rounded.Info, contentDescription = "Read about MCP", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = { onOpenUrl(ArthaSutraApi.MCP_DOCS_URL) }) {
+                            Text("Docs")
+                        }
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(top = 2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        IconBadge(Icons.Rounded.Shield, Color(0xFF10B981), Color(0xFF10B981))
+                        Column {
+                            Text("App Disclaimer", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                if (disclaimerAcceptedAt.isNotBlank()) "Approved ✓" else "Educational & tracking only",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (disclaimerAcceptedAt.isNotBlank()) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    TextButton(onClick = { showDisclaimer = true }) {
+                        Text("Read")
+                    }
+                }
             }
         }
 
@@ -526,6 +600,19 @@ fun ProfileTab(
             Spacer(Modifier.padding(horizontal = 4.dp))
             Text("Sign Out")
         }
+    }
+
+    if (showMcpInfo) {
+        McpInfoDialog(
+            onDismiss = { showMcpInfo = false },
+            onOpenUrl = onOpenUrl,
+        )
+    }
+    if (showDisclaimer) {
+        DisclaimerDialog(
+            acceptedAt = disclaimerAcceptedAt,
+            onDismiss = { showDisclaimer = false },
+        )
     }
 }
 

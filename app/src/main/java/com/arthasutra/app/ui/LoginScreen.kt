@@ -23,13 +23,16 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,12 +65,16 @@ fun LoginScreen(
     isLoading: Boolean,
     statusMessage: String,
     themeMode: String,
+    disclaimerAccepted: Boolean,
+    onDisclaimerChange: (Boolean) -> Unit,
     onOpenThemeSettings: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onPasswordLogin: (email: String, password: String) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     var showEmailForm by remember { mutableStateOf(false) }
+    var showDisclaimerDialog by remember { mutableStateOf(false) }
+    var showMcpInfo by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
@@ -146,9 +153,43 @@ fun LoginScreen(
                 modifier = Modifier.padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // Required Disclaimer & Approval Box
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = disclaimerAccepted,
+                            onCheckedChange = onDisclaimerChange,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "I agree to the App Disclaimer",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Learning & tracking only — not financial advice.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { showDisclaimerDialog = true }) {
+                            Text("Read", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
                 Button(
                     onClick = onGoogleSignIn,
-                    enabled = !isLoading,
+                    enabled = !isLoading && disclaimerAccepted,
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                 ) {
@@ -157,7 +198,17 @@ fun LoginScreen(
                     Text("Sign in with Google", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
 
-                Spacer(Modifier.height(10.dp))
+                if (!disclaimerAccepted) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Please tick the disclaimer box above to continue",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
                 TextButton(onClick = { showEmailForm = !showEmailForm }) {
                     Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.padding(horizontal = 4.dp))
@@ -190,7 +241,7 @@ fun LoginScreen(
                         Spacer(Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = { onPasswordLogin(email, password) },
-                            enabled = !isLoading && email.isNotBlank() && password.length >= 6,
+                            enabled = !isLoading && disclaimerAccepted && email.isNotBlank() && password.length >= 6,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                         ) {
@@ -217,10 +268,36 @@ fun LoginScreen(
         }
 
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { onOpenUrl("${ArthaSutraApi.baseUrl()}/register/google") }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { showMcpInfo = true }) {
+                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.padding(horizontal = 3.dp))
+                Text("What is MCP?", style = MaterialTheme.typography.labelMedium)
+            }
+            Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { showDisclaimerDialog = true }) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.padding(horizontal = 3.dp))
+                Text("Disclaimer", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        TextButton(
+            onClick = { onOpenUrl("${ArthaSutraApi.baseUrl()}/register/google") },
+            enabled = disclaimerAccepted,
+        ) {
             Text("Create account in browser", style = MaterialTheme.typography.labelMedium)
         }
     }
+    }
+
+    if (showDisclaimerDialog) {
+        DisclaimerDialog(onDismiss = { showDisclaimerDialog = false })
+    }
+    if (showMcpInfo) {
+        McpInfoDialog(
+            onDismiss = { showMcpInfo = false },
+            onOpenUrl = onOpenUrl,
+        )
     }
 }
 
