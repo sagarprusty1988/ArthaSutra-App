@@ -251,4 +251,29 @@ class ArthaSutraApiTest {
         ArthaSutraApi.searchNotes("tokH", "div")
         assertEquals("/api/notes?q=div&limit=50", server.takeRequest().path)
     }
+
+    @Test
+    fun aiStatusAndMarkAlertsReadEndpointsUseExpectedRequests() = runTest {
+        repeat(2) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ok":true}"""),
+            )
+        }
+
+        ArthaSutraApi.getAiStatus("tokZ")
+        val stReq = server.takeRequest()
+        assertEquals("GET", stReq.method)
+        assertEquals("/api/ai/status", stReq.path)
+        assertEquals("Bearer tokZ", stReq.getHeader("Authorization"))
+
+        ArthaSutraApi.markAlertsRead("tokZ", ids = listOf("alt_1", "alt_2"))
+        val rdReq = server.takeRequest()
+        assertEquals("POST", rdReq.method)
+        assertEquals("/api/alerts/read", rdReq.path)
+        val body = JSONObject(rdReq.body.readUtf8())
+        assertEquals(2, body.getJSONArray("ids").length())
+    }
 }

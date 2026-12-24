@@ -1076,8 +1076,10 @@ fun HistoryTab(
     alerts: List<JSONObject>,
     notes: List<JSONObject>,
     movers: List<JSONObject>,
+    unreadCount: Int = 0,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
+    onMarkAllRead: () -> Unit = {},
     onAddNote: (symbol: String, title: String, content: String) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
@@ -1102,11 +1104,16 @@ fun HistoryTab(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "${alerts.size} alerts • ${notes.size} notes",
+                    if (unreadCount > 0) "$unreadCount unread • ${alerts.size} alerts • ${notes.size} notes"
+                    else "${alerts.size} alerts • ${notes.size} notes",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (unreadCount > 0) {
+                        TextButton(onClick = onMarkAllRead) { Text("Mark read") }
+                    }
                     IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh history") }
                     Button(onClick = { showNoteDialog = true }, shape = RoundedCornerShape(16.dp)) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1119,22 +1126,25 @@ fun HistoryTab(
             // Alerts Feed (ALL entries)
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Notifications Sent (${alerts.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Notifications (${alerts.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (alerts.isEmpty()) {
-                        Text("No notifications sent yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("No notifications yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         alerts.forEachIndexed { idx, a ->
                             val ch = a.optString("channel")
                             val rawStatus = a.optString("status")
                             val detail = a.optString("detail")
+                            val isUnread = a.has("isRead") && !a.optBoolean("isRead", true)
                             val timeLabel = formatFriendlyTimestamp(a.optString("createdAt", a.optString("created_at")))
                             val friendlyStatus = when (rawStatus) {
+                                "delivered_in_app" -> "In-App"
                                 "sent", "sent_via_gmail_api" -> "Delivered"
                                 "deep_link_ready" -> "Tap to Send"
                                 "failed" -> "Needs Attention"
                                 else -> "Queued"
                             }
                             val pillColor = when (rawStatus) {
+                                "delivered_in_app" -> colors.blue
                                 "sent", "sent_via_gmail_api" -> colors.green
                                 "deep_link_ready" -> colors.blue
                                 "failed" -> colors.red
@@ -1146,8 +1156,12 @@ fun HistoryTab(
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 IconBadge(
-                                    if (ch == "whatsapp") Icons.Rounded.Chat else Icons.Rounded.Email,
-                                    pillColor,
+                                    when (ch) {
+                                        "app" -> Icons.Rounded.NotificationsActive
+                                        "whatsapp" -> Icons.Rounded.Chat
+                                        else -> Icons.Rounded.Email
+                                    },
+                                    if (isUnread) colors.amber else pillColor,
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
@@ -1158,7 +1172,7 @@ fun HistoryTab(
                                         Text(
                                             a.optString("subject").ifBlank { "Market Alert" },
                                             style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f).padding(end = 6.dp),

@@ -178,6 +178,17 @@ object ArthaSutraApi {
     suspend fun getAlertsHistory(token: String, limit: Int = 100) =
         request("/api/alerts/history?limit=$limit", token = token)
 
+    suspend fun markAlertsRead(token: String, ids: List<String>? = null): ApiResult {
+        val payload = JSONObject()
+        if (ids != null) {
+            payload.put("ids", JSONArray(ids))
+        }
+        return request("/api/alerts/read", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun getAiStatus(token: String) =
+        request("/api/ai/status", token = token)
+
     suspend fun listWatchlist(token: String) =
         request("/api/watchlist?includeQuotes=true&showDetails=true", token = token)
 

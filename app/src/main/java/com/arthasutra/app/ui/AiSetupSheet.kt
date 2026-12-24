@@ -46,10 +46,12 @@ fun AiSetupSheet(
     onOpenUrl: (String) -> Unit,
     onOpenNativeApp: (packageName: String, fallbackUrl: String) -> Unit,
     onRotateLink: () -> Unit,
+    onOpenExternalUrl: ((String) -> Unit)? = null,
 ) {
     val colors = semanticColors()
     val hasPersonal = personalConnectorUrl.isNotBlank()
-    val activeUrl = personalConnectorUrl.ifBlank { fallbackMcpUrl }
+    val baseUrl = personalConnectorUrl.ifBlank { fallbackMcpUrl }
+    val activeUrl = AiConnectorLinks.withSourceTag(baseUrl, app.sourceId)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -81,7 +83,7 @@ fun AiSetupSheet(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        if (hasPersonal) "Personal link ready • No extra login needed"
+                        if (hasPersonal) "Personal link ready • Live tracking enabled"
                         else "Uses standard Google sign-in link",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (hasPersonal) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -108,11 +110,11 @@ fun AiSetupSheet(
                     )
                     Text(
                         text = if (hasPersonal) {
-                            "Your private connector link (${connectorPrefix.ifBlank { "active" }}) connects straight to your watchlist, portfolio, mutual funds & alerts."
+                            "Opens right inside ArthaSutra using your Chrome sign-in. Once ${app.displayName} connects, its status turns green automatically."
                         } else if (connectorPrefix.isNotBlank()) {
-                            "A personal link ($connectorPrefix) exists from another device. Tap Reset Link below if you want a fresh copy here."
+                            "A personal link ($connectorPrefix) exists from another device. Tap Reset Link below for a fresh copy here."
                         } else {
-                            "Tap Reset Link to create a personal no-login link, or continue with standard Google sign-in."
+                            "Tap Create Link for a personal no-login link, or continue with standard Google sign-in."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -125,15 +127,15 @@ fun AiSetupSheet(
                 AiApp.CLAUDE -> listOf(
                     "1. Tap \"Add to Claude\" — Name & link fill automatically.",
                     if (hasPersonal) "2. Keep authentication as \"No auth\" and tap Add." else "2. Tap Add → Connect → Sign in with Google.",
-                    "3. Done! Works on Claude web, desktop & phone.",
+                    "3. Done! Status updates to Connected here on first message.",
                 )
                 AiApp.GEMINI -> listOf(
-                    "1. Tap \"Copy & Open Gemini\" (opens Connected Apps).",
+                    "1. Tap \"Copy & Open Gemini\" (opens inside app).",
                     "2. Tap \"+ Custom\", paste the link, and tap Next.",
-                    "3. Leave Client ID/Secret blank. Once added, it syncs to mobile too.",
+                    "3. Leave Client ID/Secret blank. Once used, status turns Connected.",
                 )
                 AiApp.CHATGPT -> listOf(
-                    "1. Tap \"Copy & Open ChatGPT\" (opens Plugins).",
+                    "1. Tap \"Copy & Open ChatGPT\" (opens inside app).",
                     "2. Tap \"+\" → \"Add custom MCP server\" and paste the link.",
                     if (hasPersonal) "3. Select \"No authentication\" → Create as a plugin." else "3. Select \"OAuth\" → Create as a plugin → Sign in.",
                 )
@@ -151,7 +153,7 @@ fun AiSetupSheet(
 
             if (app == AiApp.GEMINI) {
                 Text(
-                    "Note: Google sets up custom apps on the web first (requires personal Google account, History ON, and regional availability).",
+                    "Note: Sign into your Google account once if prompted. Google sets up custom apps on the web first, then syncs to mobile.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -159,7 +161,7 @@ fun AiSetupSheet(
 
             Spacer(Modifier.height(2.dp))
 
-            // Primary CTA
+            // Primary CTA (opens inside integrated Chrome Custom Tab!)
             if (app == AiApp.CLAUDE) {
                 Button(
                     onClick = {
@@ -212,15 +214,30 @@ fun AiSetupSheet(
                 }
             }
 
-            if (app.fallbackSetupUrl.isNotBlank()) {
-                TextButton(
-                    onClick = {
-                        onCopyLink("Gemini link", activeUrl)
-                        onOpenUrl(app.fallbackSetupUrl)
-                    },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Text("Try Connected Apps page instead")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                if (app.fallbackSetupUrl.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            onCopyLink("Gemini link", activeUrl)
+                            onOpenUrl(app.fallbackSetupUrl)
+                        },
+                    ) {
+                        Text("Try Connected Apps")
+                    }
+                }
+                if (onOpenExternalUrl != null) {
+                    val target = if (app == AiApp.CLAUDE) AiConnectorLinks.claudePrefilledUrl(activeUrl) else app.setupUrl
+                    TextButton(
+                        onClick = {
+                            onCopyLink("${app.displayName} link", activeUrl)
+                            onOpenExternalUrl(target)
+                        },
+                    ) {
+                        Text("Open in Browser")
+                    }
                 }
             }
 
