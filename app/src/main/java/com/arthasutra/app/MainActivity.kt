@@ -308,6 +308,8 @@ private fun ArthaSutraRoot(
     }
 
     // Handle OAuth PKCE redirect: arthasutra://oauth/callback?code=...&state=...
+    // NOTE: Must launch in `scope` (not directly inside LaunchedEffect) because clearing
+    // `pendingOAuthUri` cancels LaunchedEffect mid-flight and leaves the spinner stuck forever.
     LaunchedEffect(pendingOAuthUri) {
         val uri = pendingOAuthUri ?: return@LaunchedEffect
         onClearPendingUri()
@@ -318,6 +320,7 @@ private fun ArthaSutraRoot(
             if (error.isNotBlank()) {
                 tokenStore.pkceState = ""
                 tokenStore.pkceVerifier = ""
+                isLoading = false
                 loginStatus = "Google sign-in cancelled."
                 return@LaunchedEffect
             }
@@ -326,25 +329,33 @@ private fun ArthaSutraRoot(
                 if (expectedState.isBlank() || state != expectedState) {
                     tokenStore.pkceState = ""
                     tokenStore.pkceVerifier = ""
+                    isLoading = false
                     loginStatus = "Sign-in blocked: security check failed. Please try again."
                     return@LaunchedEffect
                 }
-                isLoading = true
-                loginStatus = "Connecting your profile..."
                 val verifier = tokenStore.pkceVerifier
                 tokenStore.pkceState = ""
                 tokenStore.pkceVerifier = ""
-                val ex = ArthaSutraApi.exchangeOAuthCode(code, verifier)
-                val tok = ex.json.optString("access_token")
-                if (ex.ok && tok.isNotBlank()) {
-                    tokenStore.accessToken = tok
-                    isLoggedIn = true
-                    loginStatus = ""
-                    refreshAll()
-                } else {
-                    loginStatus = "Sign-in failed. Please try again."
+                scope.launch {
+                    isLoading = true
+                    loginStatus = "Connecting your profile..."
+                    try {
+                        val ex = ArthaSutraApi.exchangeOAuthCode(code, verifier)
+                        val tok = ex.json.optString("access_token")
+                        if (ex.ok && tok.isNotBlank()) {
+                            tokenStore.accessToken = tok
+                            isLoggedIn = true
+                            loginStatus = ""
+                            refreshAll()
+                        } else {
+                            loginStatus = "Sign-in failed: ${ex.error.ifBlank { "Please try again." }}"
+                        }
+                    } catch (e: Exception) {
+                        loginStatus = "Sign-in failed: ${e.message ?: "Network error"}"
+                    } finally {
+                        isLoading = false
+                    }
                 }
-                isLoading = false
             }
         }
     }

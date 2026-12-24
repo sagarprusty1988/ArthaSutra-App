@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -82,7 +81,6 @@ fun LoginScreen(
     var showEmailForm by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
     var showDisclaimerDialog by remember { mutableStateOf(false) }
-    var showMcpInfo by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val colors = semanticColors()
@@ -137,21 +135,28 @@ fun LoginScreen(
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
-                text = "Your simple stock & alert helper",
+                text = "Your simple money & alert helper",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Stocks • Mutual Funds • ETFs • Commodities & more",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(22.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FeatureTile(Icons.Rounded.ShowChart, "Stocks", colors.blue, Modifier.weight(1f))
+                FeatureTile(Icons.Rounded.ShowChart, "Markets", colors.blue, Modifier.weight(1f))
                 FeatureTile(Icons.Rounded.NotificationsActive, "Alerts", colors.green, Modifier.weight(1f))
                 FeatureTile(Icons.Rounded.AutoAwesome, "AI Apps", colors.purple, Modifier.weight(1f))
             }
@@ -299,18 +304,10 @@ fun LoginScreen(
             }
 
             Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { showMcpInfo = true }) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.padding(horizontal = 3.dp))
-                    Text("What is MCP?", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                }
-                Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { showDisclaimerDialog = true }) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.padding(horizontal = 3.dp))
-                    Text("Disclaimer", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                }
+            TextButton(onClick = { showDisclaimerDialog = true }) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.padding(horizontal = 3.dp))
+                Text("Disclaimer", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
             }
             TextButton(
                 onClick = { onOpenUrl("${ArthaSutraApi.baseUrl()}/register/google") },
@@ -323,12 +320,6 @@ fun LoginScreen(
 
     if (showDisclaimerDialog) {
         DisclaimerDialog(onDismiss = { showDisclaimerDialog = false })
-    }
-    if (showMcpInfo) {
-        McpInfoDialog(
-            onDismiss = { showMcpInfo = false },
-            onOpenUrl = onOpenUrl,
-        )
     }
 }
 
