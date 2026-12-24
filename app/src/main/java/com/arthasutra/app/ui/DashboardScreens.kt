@@ -112,7 +112,7 @@ val AVAILABLE_AGENTS = listOf(
 )
 
 @Composable
-private fun IconBadge(icon: ImageVector, color: Color) {
+internal fun IconBadge(icon: ImageVector, color: Color) {
     Box(
         modifier = Modifier
             .size(42.dp)
@@ -125,7 +125,7 @@ private fun IconBadge(icon: ImageVector, color: Color) {
 }
 
 @Composable
-private fun StatusPill(text: String, color: Color) {
+internal fun StatusPill(text: String, color: Color) {
     Surface(
         shape = RoundedCornerShape(50),
         color = color.copy(alpha = 0.14f),
@@ -1450,12 +1450,13 @@ fun KiteSyncTab(
                     val qty = h.optDouble("quantity", 0.0)
                     val avgPrice = h.optDouble("avgPrice", h.optDouble("avg_price", 0.0))
                     val curPrice = h.optDouble("nav", h.optDouble("price", Double.NaN))
+                    val hasLivePrice = !curPrice.isNaN() && curPrice > 0.0
                     val invested = h.optDouble("invested", qty * avgPrice)
-                    val curVal = h.optDouble("currentValue", if (!curPrice.isNaN()) qty * curPrice else invested)
-                    val pnl = h.optDouble("pnl", curVal - invested)
-                    val pnlPct = h.optDouble("pnlPct", if (invested > 0) (pnl / invested) * 100.0 else 0.0)
+                    val curVal = if (hasLivePrice) h.optDouble("currentValue", qty * curPrice) else invested
+                    val pnl = if (hasLivePrice && !h.isNull("pnl")) h.optDouble("pnl", curVal - invested) else (curVal - invested)
+                    val pnlPct = if (hasLivePrice) h.optDouble("pnlPct", if (invested > 0) (pnl / invested) * 100.0 else 0.0) else Double.NaN
                     val isUp = pnl >= 0.0
-                    val trendColor = if (isUp) colors.green else colors.red
+                    val trendColor = if (!hasLivePrice) colors.slate else if (isUp) colors.green else colors.red
                     val closes = h.optJSONArray("recentCloses").toDoubleList()
                     val low52 = h.optDouble("low52w", Double.NaN).takeIf { !it.isNaN() }
                     val high52 = h.optDouble("high52w", Double.NaN).takeIf { !it.isNaN() }
@@ -1497,7 +1498,11 @@ fun KiteSyncTab(
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(formatInr(curVal, 0), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(2.dp))
-                                        StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pnlPct), trendColor)
+                                        if (hasLivePrice && !pnlPct.isNaN()) {
+                                            StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pnlPct), trendColor)
+                                        } else {
+                                            StatusPill(if (isMf) "NAV pending" else "Price pending", colors.slate)
+                                        }
                                     }
                                     Icon(
                                         imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -1516,7 +1521,7 @@ fun KiteSyncTab(
                                             referenceValue = avgPrice.takeIf { it > 0 },
                                         )
                                     }
-                                    if (!curPrice.isNaN() && low52 != null && high52 != null && high52 > low52) {
+                                    if (hasLivePrice && low52 != null && high52 != null && high52 > low52) {
                                         RangePositionBar(
                                             current = curPrice,
                                             low = low52,
@@ -1528,11 +1533,16 @@ fun KiteSyncTab(
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         MetricCell("Avg. Buy", formatInr(avgPrice), modifier = Modifier.weight(1f))
-                                        MetricCell(if (isMf) "Latest NAV" else "Current Price", if (!curPrice.isNaN()) formatInr(curPrice) else "—", modifier = Modifier.weight(1f))
+                                        MetricCell(if (isMf) "Latest NAV" else "Current Price", if (hasLivePrice) formatInr(curPrice) else "—", modifier = Modifier.weight(1f))
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         MetricCell("Invested", formatInr(invested, 0), modifier = Modifier.weight(1f))
-                                        MetricCell("P&L", "${if (isUp) "+" else ""}${formatInr(pnl, 0)}", valueColor = trendColor, modifier = Modifier.weight(1f))
+                                        MetricCell(
+                                            "P&L",
+                                            if (hasLivePrice) "${if (isUp) "+" else ""}${formatInr(pnl, 0)}" else "—",
+                                            valueColor = trendColor,
+                                            modifier = Modifier.weight(1f),
+                                        )
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                         OutlinedButton(

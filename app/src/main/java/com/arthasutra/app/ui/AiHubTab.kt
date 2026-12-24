@@ -361,7 +361,7 @@ fun AiHubTab(
         AiSetupSheet(
             app = app,
             personalConnectorUrl = connectorUrl,
-            fallbackMcpUrl = "${ArthaSutraApi.baseUrl}/mcp",
+            fallbackMcpUrl = "${ArthaSutraApi.baseUrl()}/mcp",
             connectorPrefix = connectorPrefix,
             onDismiss = { activeSetupApp = null },
             onCopyLink = onCopyText,
