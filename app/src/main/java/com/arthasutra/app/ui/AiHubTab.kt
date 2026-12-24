@@ -186,9 +186,12 @@ fun AiHubTab(
                 val (aiApp, subtitle, accent) = aiEntries[index]
                 val st = statusById[aiApp.sourceId]
                 val isConnected = st?.optBoolean("connected", false) == true
+                val statusLabel = st?.optString("statusLabel").orEmpty().ifBlank { if (isConnected) "Connected" else "Set up" }
                 val hits = st?.optInt("hitCount", 0) ?: 0
                 val lastSeen = formatFriendlyTimestamp(st?.optString("lastSeenAt").orEmpty())
-                val lastTool = st?.optString("lastTool").orEmpty()
+                val lastAction = st?.optString("lastActionLabel").orEmpty()
+                    .ifBlank { st?.optString("lastTool").orEmpty().replace("_", " ") }
+                val activitySummary = st?.optString("activitySummary").orEmpty()
 
                 Card(
                     modifier = Modifier
@@ -216,23 +219,23 @@ fun AiHubTab(
                             ) {
                                 Text(aiApp.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 StatusPill(
-                                    text = if (isConnected) "Connected" else "Set up",
+                                    text = if (isConnected) statusLabel else "Set up",
                                     color = if (isConnected) colors.green else accent,
                                 )
                             }
                             if (isConnected) {
                                 Text(
                                     buildString {
-                                        append("$hits ${if (hits == 1) "hit" else "hits"}")
+                                        append(activitySummary.ifBlank { "$hits ${if (hits == 1) "use" else "uses"}" })
                                         if (lastSeen.isNotBlank()) append(" • $lastSeen")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.green,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                if (lastTool.isNotBlank()) {
+                                if (lastAction.isNotBlank() && !activitySummary.contains(lastAction)) {
                                     Text(
-                                        "Last action: ${lastTool.replace("_", " ")}",
+                                        lastAction,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

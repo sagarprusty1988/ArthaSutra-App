@@ -823,20 +823,27 @@ fun WatchlistTab(
                         val exchange = item.optString("exchange", "NSE")
                         val cardKey = "${symbol}_$exchange"
                         val isExpanded = expandedKey == cardKey
-                        val displayName = cleanItemDisplayName(item)
-                        val typeLabel = cleanAssetTypeLabel(item)
+                        val displayName = item.optString("displayName").ifBlank { cleanItemDisplayName(item) }
+                        val typeLabel = item.optString("assetLabel").ifBlank { cleanAssetTypeLabel(item) }
                         val isMf = item.optString("assetType", item.optString("asset_type")).equals("MF", true) ||
                             typeLabel == "Mutual Fund"
                         val price = item.optDouble("nav", item.optDouble("price", Double.NaN))
+                        val hasLive = if (item.has("hasLivePrice")) item.optBoolean("hasLivePrice", false) else !price.isNaN() && price > 0.0
                         val chg = item.optDouble("changePct", Double.NaN)
                         val isUp = chg.isNaN() || chg >= 0.0
-                        val trendColor = if (isMf) colors.blue else if (isUp) colors.green else colors.red
+                        val trendColor = if (!hasLive) colors.slate else if (isMf) colors.blue else if (isUp) colors.green else colors.red
                         val openUrl = if (isMf) {
                             item.optString("openInCoin").ifBlank { "https://coin.zerodha.com/dashboard/mf/discover" }
                         } else {
                             item.optString("openInKite").ifBlank { "https://kite.zerodha.com/chart/ext/tvc/$exchange/$symbol" }
                         }
                         val triggers = item.optJSONArray("triggers") ?: JSONArray()
+                        val triggerLabels = item.optJSONArray("triggerLabels") ?: JSONArray()
+                        val triggerBadgeText = when {
+                            triggerLabels.length() > 0 -> triggerLabels.optString(0)
+                            triggers.length() > 0 -> "Target Reached!"
+                            else -> ""
+                        }
                         val closes = item.optJSONArray("recentCloses").toDoubleList()
                         val prevClose = item.optDouble("prevClose", Double.NaN).takeIf { !it.isNaN() }
                         val targetBuy = item.optDouble("targetBuy", item.optDouble("target_buy", Double.NaN)).takeIf { !it.isNaN() }
@@ -881,7 +888,7 @@ fun WatchlistTab(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                if (displayName != symbol && symbol.isNotBlank()) "$typeLabel • $symbol" else typeLabel,
+                                                if (isMf) typeLabel else if (displayName != symbol && symbol.isNotBlank()) "$typeLabel • $symbol" else typeLabel,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -891,17 +898,19 @@ fun WatchlistTab(
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Column(horizontalAlignment = Alignment.End) {
-                                            if (!price.isNaN()) {
+                                            if (hasLive && !price.isNaN()) {
                                                 Text(
                                                     if (isMf) "NAV ${formatInr(price)}" else formatInr(price),
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold,
                                                 )
+                                            } else {
+                                                StatusPill(item.optString("statusLabel").ifBlank { if (isMf) "NAV pending" else "Price pending" }, colors.slate)
                                             }
-                                            if (!chg.isNaN() && !isMf) {
+                                            if (hasLive && !chg.isNaN() && !isMf) {
                                                 Spacer(Modifier.height(2.dp))
                                                 StatusPill("${if (isUp) "+" else ""}%.2f%%".format(chg), trendColor)
-                                            } else if (isMf && navDate.isNotBlank()) {
+                                            } else if (hasLive && isMf && navDate.isNotBlank()) {
                                                 Spacer(Modifier.height(2.dp))
                                                 Text(navDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
@@ -914,15 +923,15 @@ fun WatchlistTab(
                                     }
                                 }
 
-                                if (triggers.length() > 0 && !isExpanded) {
-                                    StatusPill("Target Reached!", colors.amber)
+                                if (triggerBadgeText.isNotBlank() && !isExpanded) {
+                                    StatusPill(triggerBadgeText, colors.amber)
                                 }
 
                                 AnimatedVisibility(visible = isExpanded) {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         HorizontalDivider()
-                                        if (triggers.length() > 0) {
-                                            StatusPill("Target Reached!", colors.amber)
+                                        if (triggerBadgeText.isNotBlank()) {
+                                            StatusPill(triggerBadgeText, colors.amber)
                                         }
                                         if (!isMf) {
                                             SparklineChart(
@@ -1134,14 +1143,19 @@ fun HistoryTab(
                             val ch = a.optString("channel")
                             val rawStatus = a.optString("status")
                             val detail = a.optString("detail")
+                            val actionUrl = a.optString("actionUrl").ifBlank {
+                                if (detail.startsWith("https://wa.me/") || detail.startsWith("mailto:")) detail else ""
+                            }
                             val isUnread = a.has("isRead") && !a.optBoolean("isRead", true)
                             val timeLabel = formatFriendlyTimestamp(a.optString("createdAt", a.optString("created_at")))
-                            val friendlyStatus = when (rawStatus) {
-                                "delivered_in_app" -> "In-App"
-                                "sent", "sent_via_gmail_api" -> "Delivered"
-                                "deep_link_ready" -> "Tap to Send"
-                                "failed" -> "Needs Attention"
-                                else -> "Queued"
+                            val friendlyStatus = a.optString("statusLabel").ifBlank {
+                                when (rawStatus) {
+                                    "delivered_in_app" -> "In-App"
+                                    "sent", "sent_via_gmail_api" -> "Delivered"
+                                    "deep_link_ready" -> "Ready to Send"
+                                    "failed" -> "Could Not Send"
+                                    else -> "Needs Setup"
+                                }
                             }
                             val pillColor = when (rawStatus) {
                                 "delivered_in_app" -> colors.blue
@@ -1150,6 +1164,7 @@ fun HistoryTab(
                                 "failed" -> colors.red
                                 else -> colors.slate
                             }
+                            val channelLabel = a.optString("channelLabel")
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1180,11 +1195,24 @@ fun HistoryTab(
                                         StatusPill(friendlyStatus, pillColor)
                                     }
                                     val recipient = a.optString("recipient")
-                                    if (recipient.isNotBlank()) {
+                                    val metaParts = listOfNotNull(
+                                        channelLabel.takeIf { it.isNotBlank() },
+                                        recipient.takeIf { it.isNotBlank() },
+                                    )
+                                    if (metaParts.isNotEmpty()) {
                                         Text(
-                                            "To: $recipient",
+                                            metaParts.joinToString(" • "),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (detail.isNotBlank() && detail != actionUrl) {
+                                        Text(
+                                            detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                     if (timeLabel.isNotBlank()) {
@@ -1194,8 +1222,8 @@ fun HistoryTab(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    if (detail.startsWith("https://wa.me/") || detail.startsWith("mailto:")) {
-                                        TextButton(onClick = { onOpenUrl(detail) }) {
+                                    if (actionUrl.isNotBlank()) {
+                                        TextButton(onClick = { onOpenUrl(actionUrl) }) {
                                             Text(if (ch == "whatsapp") "Open in WhatsApp" else "Open Email App")
                                         }
                                     }
@@ -1314,9 +1342,12 @@ fun KiteSyncTab(
     var expandedKey by remember { mutableStateOf<String?>(null) }
     val summary = portfolioJson.optJSONObject("summary") ?: JSONObject()
     val kiteSummary = portfolioJson.optJSONObject("kiteSummary")
+    val kitePortfolio = portfolioJson.optJSONObject("kitePortfolio")
     val kiteLive = portfolioJson.optJSONObject("kiteLive")
-    val liveEqHoldings = extractJsonObjectList(kiteLive?.opt("holdings"))
-    val liveMfHoldings = extractJsonObjectList(kiteLive?.opt("mfHoldings") ?: kiteLive?.opt("mf_holdings"))
+    val liveEqHoldings = extractJsonObjectList(kitePortfolio?.opt("stocks"))
+        .ifEmpty { extractJsonObjectList(kiteLive?.opt("holdings")) }
+    val liveMfHoldings = extractJsonObjectList(kitePortfolio?.opt("mutualFunds"))
+        .ifEmpty { extractJsonObjectList(kiteLive?.opt("mfHoldings") ?: kiteLive?.opt("mf_holdings")) }
     val holdingsArr = portfolioJson.optJSONArray("holdings")
         ?: portfolioJson.optJSONArray("topHoldings")
         ?: JSONArray()
@@ -1571,18 +1602,20 @@ fun KiteSyncTab(
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
-                itemsIndexed(liveEqHoldings, key = { idx, eq -> "ke_${idx}_${eq.optString("tradingsymbol", eq.optString("symbol"))}" }) { idx, eq ->
-                    val sym = eq.optString("tradingsymbol", eq.optString("symbol"))
+                itemsIndexed(liveEqHoldings, key = { idx, eq -> "ke_${idx}_${eq.optString("symbol", eq.optString("tradingsymbol"))}" }) { idx, eq ->
+                    val sym = eq.optString("symbol", eq.optString("tradingsymbol"))
                     val exch = eq.optString("exchange", "NSE")
                     val qty = eq.optDouble("quantity", 0.0) + eq.optDouble("t1_quantity", 0.0)
-                    val avg = eq.optDouble("average_price", 0.0)
-                    val ltp = eq.optDouble("last_price", 0.0)
-                    val curVal = qty * ltp
-                    val invVal = qty * avg
-                    val pnl = eq.optDouble("pnl", curVal - invVal)
-                    val pct = if (invVal > 0) (pnl / invVal) * 100.0 else 0.0
+                    val avg = eq.optDouble("avgPrice", eq.optDouble("average_price", 0.0))
+                    val ltp = eq.optDouble("currentPrice", eq.optDouble("last_price", 0.0))
+                    val hasLive = if (eq.has("hasLivePrice")) eq.optBoolean("hasLivePrice", false) else ltp > 0.0
+                    val invVal = eq.optDouble("invested", qty * avg)
+                    val curVal = if (hasLive) eq.optDouble("currentValue", qty * ltp) else invVal
+                    val pnl = if (hasLive && !eq.isNull("pnl")) eq.optDouble("pnl", curVal - invVal) else (curVal - invVal)
+                    val pct = if (hasLive && !eq.isNull("pnlPct")) eq.optDouble("pnlPct", if (invVal > 0) (pnl / invVal) * 100.0 else 0.0) else if (hasLive && invVal > 0) (pnl / invVal) * 100.0 else Double.NaN
                     val isUp = pnl >= 0.0
-                    val trendColor = if (isUp) colors.green else colors.red
+                    val trendColor = if (!hasLive) colors.slate else if (isUp) colors.green else colors.red
+                    val openUrl = eq.optString("openUrl").ifBlank { "https://kite.zerodha.com/chart/ext/tvc/$exch/$sym" }
                     val cardKey = "ke_${idx}_$sym"
                     val isExpanded = expandedKey == cardKey
 
@@ -1599,12 +1632,16 @@ fun KiteSyncTab(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(cleanItemDisplayName(eq), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("$exch • ${"%.0f".format(qty)} shares", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(eq.optString("displayName").ifBlank { cleanItemDisplayName(eq) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${eq.optString("assetLabel").ifBlank { exch }} • ${"%.0f".format(qty)} shares", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(formatInr(curVal, 0), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pct), trendColor)
+                                    if (hasLive && !pct.isNaN()) {
+                                        StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pct), trendColor)
+                                    } else {
+                                        StatusPill(eq.optString("statusLabel").ifBlank { "Price pending" }, colors.slate)
+                                    }
                                 }
                             }
                             AnimatedVisibility(visible = isExpanded) {
@@ -1612,14 +1649,14 @@ fun KiteSyncTab(
                                     HorizontalDivider()
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         MetricCell("Avg. Buy", formatInr(avg), modifier = Modifier.weight(1f))
-                                        MetricCell("Live Price", formatInr(ltp), modifier = Modifier.weight(1f))
+                                        MetricCell("Live Price", if (hasLive) formatInr(ltp) else "—", modifier = Modifier.weight(1f))
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         MetricCell("Invested", formatInr(invVal, 0), modifier = Modifier.weight(1f))
-                                        MetricCell("P&L", "${if (isUp) "+" else ""}${formatInr(pnl, 0)}", valueColor = trendColor, modifier = Modifier.weight(1f))
+                                        MetricCell("P&L", if (hasLive) "${if (isUp) "+" else ""}${formatInr(pnl, 0)}" else "—", valueColor = trendColor, modifier = Modifier.weight(1f))
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        TextButton(onClick = { onOpenUrl("https://kite.zerodha.com/chart/ext/tvc/$exch/$sym") }) {
+                                        TextButton(onClick = { onOpenUrl(openUrl) }) {
                                             Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.padding(horizontal = 3.dp))
                                             Text("Open in Kite")
@@ -1642,17 +1679,19 @@ fun KiteSyncTab(
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
-                itemsIndexed(liveMfHoldings, key = { idx, mf -> "km_${idx}_${mf.optString("folio", "")}_${mf.optString("tradingsymbol", mf.optString("fund"))}" }) { idx, mf ->
-                    val name = cleanItemDisplayName(mf)
+                itemsIndexed(liveMfHoldings, key = { idx, mf -> "km_${idx}_${mf.optString("folio", "")}_${mf.optString("symbol", mf.optString("tradingsymbol", mf.optString("fund")))}" }) { idx, mf ->
+                    val name = mf.optString("displayName").ifBlank { cleanItemDisplayName(mf) }
                     val qty = mf.optDouble("quantity", 0.0)
-                    val avg = mf.optDouble("average_price", 0.0)
-                    val nav = mf.optDouble("last_price", 0.0)
-                    val curVal = qty * nav
-                    val invVal = qty * avg
-                    val pnl = mf.optDouble("pnl", curVal - invVal)
-                    val pct = if (invVal > 0) (pnl / invVal) * 100.0 else 0.0
+                    val avg = mf.optDouble("avgPrice", mf.optDouble("average_price", 0.0))
+                    val nav = mf.optDouble("nav", mf.optDouble("currentPrice", mf.optDouble("last_price", 0.0)))
+                    val hasLive = if (mf.has("hasLivePrice")) mf.optBoolean("hasLivePrice", false) else nav > 0.0
+                    val invVal = mf.optDouble("invested", qty * avg)
+                    val curVal = if (hasLive) mf.optDouble("currentValue", qty * nav) else invVal
+                    val pnl = if (hasLive && !mf.isNull("pnl")) mf.optDouble("pnl", curVal - invVal) else (curVal - invVal)
+                    val pct = if (hasLive && !mf.isNull("pnlPct")) mf.optDouble("pnlPct", if (invVal > 0) (pnl / invVal) * 100.0 else 0.0) else if (hasLive && invVal > 0) (pnl / invVal) * 100.0 else Double.NaN
                     val isUp = pnl >= 0.0
-                    val trendColor = if (isUp) colors.green else colors.red
+                    val trendColor = if (!hasLive) colors.slate else if (isUp) colors.green else colors.red
+                    val openUrl = mf.optString("openUrl").ifBlank { "https://coin.zerodha.com/dashboard/mf/discover" }
                     val cardKey = "km_${idx}_${mf.optString("folio")}_$name"
                     val isExpanded = expandedKey == cardKey
 
@@ -1670,11 +1709,15 @@ fun KiteSyncTab(
                             ) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = if (isExpanded) 3 else 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Mutual Fund • ${"%.2f".format(qty)} units", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${mf.optString("assetLabel").ifBlank { "Mutual Fund" }} • ${"%.2f".format(qty)} units", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(formatInr(curVal, 0), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pct), trendColor)
+                                    if (hasLive && !pct.isNaN()) {
+                                        StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pct), trendColor)
+                                    } else {
+                                        StatusPill(mf.optString("statusLabel").ifBlank { "NAV pending" }, colors.slate)
+                                    }
                                 }
                             }
                             AnimatedVisibility(visible = isExpanded) {
@@ -1682,14 +1725,14 @@ fun KiteSyncTab(
                                     HorizontalDivider()
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         MetricCell("Avg. NAV", formatInr(avg), modifier = Modifier.weight(1f))
-                                        MetricCell("Current NAV", formatInr(nav), modifier = Modifier.weight(1f))
+                                        MetricCell("Current NAV", if (hasLive) formatInr(nav) else "—", modifier = Modifier.weight(1f))
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         MetricCell("Invested", formatInr(invVal, 0), modifier = Modifier.weight(1f))
-                                        MetricCell("P&L", "${if (isUp) "+" else ""}${formatInr(pnl, 0)}", valueColor = trendColor, modifier = Modifier.weight(1f))
+                                        MetricCell("P&L", if (hasLive) "${if (isUp) "+" else ""}${formatInr(pnl, 0)}" else "—", valueColor = trendColor, modifier = Modifier.weight(1f))
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        TextButton(onClick = { onOpenUrl("https://coin.zerodha.com/dashboard/mf/discover") }) {
+                                        TextButton(onClick = { onOpenUrl(openUrl) }) {
                                             Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.padding(horizontal = 3.dp))
                                             Text("Open in Coin")
