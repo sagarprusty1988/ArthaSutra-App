@@ -1,0 +1,74 @@
+package com.arthasutra.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+
+class TokenStore(context: Context) {
+    private val prefs: SharedPreferences = run {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            "arthasutra_secure_prefs",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }
+
+    var accessToken: String
+        get() = prefs.getString(KEY_TOKEN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TOKEN, value).apply()
+
+    var userId: String
+        get() = prefs.getString(KEY_USER_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_USER_ID, value).apply()
+
+    var pkceVerifier: String
+        get() = prefs.getString(KEY_PKCE_VERIFIER, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PKCE_VERIFIER, value).apply()
+
+    var pkceState: String
+        get() = prefs.getString(KEY_PKCE_STATE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PKCE_STATE, value).apply()
+
+    var enabledAgents: Set<String>
+        get() = prefs.getStringSet(KEY_ENABLED_AGENTS, DEFAULT_AGENTS) ?: DEFAULT_AGENTS
+        set(value) = prefs.edit().putStringSet(KEY_ENABLED_AGENTS, value).apply()
+
+    var developerMode: Boolean
+        get() = prefs.getBoolean(KEY_DEV_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEV_MODE, value).apply()
+
+    fun isLoggedIn(): Boolean = accessToken.isNotBlank()
+
+    fun clearSession() {
+        prefs.edit()
+            .remove(KEY_TOKEN)
+            .remove(KEY_USER_ID)
+            .remove(KEY_PKCE_VERIFIER)
+            .remove(KEY_PKCE_STATE)
+            .apply()
+    }
+
+    companion object {
+        private const val KEY_TOKEN = "access_token"
+        private const val KEY_USER_ID = "user_id"
+        private const val KEY_PKCE_VERIFIER = "pkce_verifier"
+        private const val KEY_PKCE_STATE = "pkce_state"
+        private const val KEY_ENABLED_AGENTS = "enabled_agents"
+        private const val KEY_DEV_MODE = "developer_mode"
+
+        val DEFAULT_AGENTS = setOf(
+            "market",
+            "watchlist",
+            "portfolio",
+            "kite",
+            "memory",
+            "alerts",
+        )
+    }
+}

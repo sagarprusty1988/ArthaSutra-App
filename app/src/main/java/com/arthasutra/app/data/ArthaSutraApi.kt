@@ -1,0 +1,256 @@
+package com.arthasutra.app.data
+
+import android.net.Uri
+import android.util.Base64
+import com.arthasutra.app.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+data class ApiResult(
+    val ok: Boolean,
+    val statusCode: Int,
+    val json: JSONObject,
+    val rawBody: String,
+    val error: String = "",
+)
+
+object ArthaSutraApi {
+    const val REDIRECT_URI = "arthasutra://oauth/callback"
+
+    fun baseUrl(): String = BuildConfig.BASE_URL.trimEnd('/')
+
+    fun generatePkceAuthorizeUrl(store: TokenStore): String {
+        val random = SecureRandom()
+        val verifierBytes = ByteArray(32).also { random.nextBytes(it) }
+        val stateBytes = ByteArray(12).also { random.nextBytes(it) }
+
+        val verifier = Base64.encodeToString(verifierBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val state = Base64.encodeToString(stateBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
+        val challenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+        store.pkceVerifier = verifier
+        store.pkceState = state
+
+        return Uri.parse("${baseUrl()}/authorize").buildUpon()
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("client_id", "arthasutra-android")
+            .appendQueryParameter("redirect_uri", REDIRECT_URI)
+            .appendQueryParameter("code_challenge", challenge)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .appendQueryParameter("state", state)
+            .appendQueryParameter("scope", "default")
+            .build()
+            .toString()
+    }
+
+    fun kiteConnectUrl(userId: String): String {
+        return Uri.parse("${baseUrl()}/authorize").buildUpon()
+            .appendQueryParameter("user", userId)
+            .build()
+            .toString()
+    }
+
+    suspend fun exchangeOAuthCode(code: String, verifier: String): ApiResult {
+        val form = "grant_type=authorization_code" +
+            "&code=${URLEncoder.encode(code, "UTF-8")}" +
+            "&code_verifier=${URLEncoder.encode(verifier, "UTF-8")}"
+        return request(
+            path = "/token",
+            method = "POST",
+            rawBody = form,
+            contentType = "application/x-www-form-urlencoded",
+        )
+    }
+
+    suspend fun passwordLogin(email: String, password: String): ApiResult = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl()}/auth/password").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                instanceFollowRedirects = false
+                connectTimeout = 15000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("User-Agent", "ArthaSutra-Android/1.0")
+            }
+            val form = "email=${URLEncoder.encode(email.trim(), "UTF-8")}" +
+                "&password=${URLEncoder.encode(password, "UTF-8")}"
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(form) }
+
+            val status = conn.responseCode
+            val location = conn.getHeaderField("Location") ?: ""
+            val body = (if (status < 400) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+
+            if (status in 300..399 && location.contains("user=")) {
+                val parsedUser = Uri.parse("https://dummy$location").getQueryParameter("user").orEmpty()
+                return@withContext ApiResult(
+                    ok = true,
+                    statusCode = status,
+                    json = JSONObject().put("userId", parsedUser).put("redirect", location),
+                    rawBody = body,
+                )
+            }
+            ApiResult(
+                ok = false,
+                statusCode = status,
+                json = JSONObject(),
+                rawBody = body,
+                error = "Invalid email or password (HTTP $status)",
+            )
+        } catch (e: Exception) {
+            ApiResult(false, 0, JSONObject(), "", e.message ?: "Network error")
+        }
+    }
+
+    suspend fun getAlertsStatus(token: String) = request("/api/alerts/status", token = token)
+
+    suspend fun getAuthStatus(token: String) = request("/api/auth/status", token = token)
+
+    suspend fun getUserMemory(token: String) = request("/api/memory?showDetails=true", token = token)
+
+    suspend fun configureAlerts(
+        token: String,
+        emailTo: String? = null,
+        whatsappTo: String? = null,
+        telegramChatId: String? = null,
+        moveThresholdPct: Double? = null,
+    ): ApiResult {
+        val payload = JSONObject().put("confirm", true)
+        if (emailTo != null) payload.put("emailTo", emailTo.trim())
+        if (whatsappTo != null) payload.put("whatsappTo", whatsappTo.trim())
+        if (telegramChatId != null) payload.put("telegramChatId", telegramChatId.trim())
+        if (moveThresholdPct != null) payload.put("moveThresholdPct", moveThresholdPct)
+        return request("/api/alerts/config", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun sendAlert(
+        token: String,
+        subject: String,
+        body: String,
+        channels: List<String>,
+    ): ApiResult {
+        val arr = JSONArray()
+        channels.forEach { arr.put(it) }
+        val payload = JSONObject()
+            .put("subject", subject)
+            .put("body", body)
+            .put("channels", arr)
+            .put("confirm", true)
+        return request("/api/alerts/send", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun listWatchlist(token: String) = request("/api/watchlist?includeQuotes=true", token = token)
+
+    suspend fun addWatchlist(
+        token: String,
+        symbol: String,
+        exchange: String,
+        targetBuy: Double?,
+        targetSell: Double?,
+        note: String,
+    ): ApiResult {
+        val payload = JSONObject()
+            .put("symbol", symbol.trim().uppercase())
+            .put("exchange", exchange)
+            .put("note", note.trim())
+            .put("confirm", true)
+        if (targetBuy != null) payload.put("targetBuy", targetBuy)
+        if (targetSell != null) payload.put("targetSell", targetSell)
+        return request("/api/watchlist", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun removeWatchlist(token: String, symbol: String) =
+        request("/api/watchlist/${URLEncoder.encode(symbol, "UTF-8")}?confirm=true", method = "DELETE", token = token)
+
+    suspend fun getPortfolio(token: String) = request("/api/portfolio?includeLivePrices=true", token = token)
+
+    suspend fun saveHolding(
+        token: String,
+        symbol: String,
+        quantity: Double,
+        avgPrice: Double,
+        exchange: String,
+        assetType: String,
+        note: String,
+    ): ApiResult {
+        val payload = JSONObject()
+            .put("symbol", symbol.trim().uppercase())
+            .put("quantity", quantity)
+            .put("avgPrice", avgPrice)
+            .put("exchange", exchange)
+            .put("assetType", assetType)
+            .put("note", note.trim())
+            .put("confirm", true)
+        return request("/api/portfolio", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun analyzePortfolio(token: String) = request("/api/portfolio/analyze", token = token)
+
+    suspend fun searchNotes(token: String, query: String = "") =
+        request("/api/notes?q=${URLEncoder.encode(query, "UTF-8")}&limit=25", token = token)
+
+    suspend fun saveNote(token: String, symbol: String, title: String, content: String): ApiResult {
+        val payload = JSONObject()
+            .put("symbol", symbol.ifBlank { "GENERAL" }.uppercase())
+            .put("title", title.trim())
+            .put("content", content.trim())
+            .put("confirm", true)
+        return request("/api/notes", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun request(
+        path: String,
+        method: String = "GET",
+        jsonBody: JSONObject? = null,
+        rawBody: String? = null,
+        contentType: String = "application/json",
+        token: String = "",
+    ): ApiResult = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL("${baseUrl()}$path").openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 15000
+                readTimeout = 20000
+                setRequestProperty("User-Agent", "ArthaSutra-Android/1.0")
+                setRequestProperty("Accept", "application/json")
+                if (token.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                val bodyStr = rawBody ?: jsonBody?.toString()
+                if (bodyStr != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", contentType)
+                    OutputStreamWriter(outputStream, Charsets.UTF_8).use { it.write(bodyStr) }
+                }
+            }
+
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+            val obj = try {
+                JSONObject(text)
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val err = if (status !in 200..299) {
+                obj.optString("detail").ifBlank { obj.optString("error_description").ifBlank { "HTTP $status" } }
+            } else {
+                ""
+            }
+            ApiResult(status in 200..299, status, obj, text, err)
+        } catch (e: Exception) {
+            ApiResult(false, 0, JSONObject(), "", e.message ?: "Network error")
+        }
+    }
+}
