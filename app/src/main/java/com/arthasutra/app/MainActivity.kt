@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.arthasutra.app.data.AiConnectorLinks
 import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.data.TokenStore
 import com.arthasutra.app.security.AppCheckManager
@@ -167,12 +168,13 @@ class MainActivity : ComponentActivity() {
                     onClearPendingUri = { pendingOAuthUri = null },
                     onOpenCustomTab = { url -> openCustomTab(url) },
                     onOpenExternal = { url ->
-                        if (openLinksInApp && url.startsWith("https://")) {
+                        if (!AiConnectorLinks.shouldOpenExternally(url) && openLinksInApp && url.startsWith("https://")) {
                             openCustomTab(url)
                         } else {
                             openExternal(url)
                         }
                     },
+                    onOpenNativeApp = { pkg, fallbackUrl -> openNativeApp(pkg, fallbackUrl) },
                     onCopyText = { label, text -> copyToClipboard(label, text) },
                 )
             }
@@ -197,8 +199,21 @@ class MainActivity : ComponentActivity() {
 
     private fun openExternal(url: String) {
         runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
         }
+    }
+
+    private fun openNativeApp(packageName: String, fallbackUrl: String) {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+        if (launch != null) {
+            runCatching {
+                startActivity(launch.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                return
+            }
+        }
+        openExternal(fallbackUrl)
     }
 
     private fun copyToClipboard(label: String, text: String) {
@@ -219,6 +234,7 @@ private fun ArthaSutraRoot(
     onClearPendingUri: () -> Unit,
     onOpenCustomTab: (String) -> Unit,
     onOpenExternal: (String) -> Unit,
+    onOpenNativeApp: (String, String) -> Unit,
     onCopyText: (String, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -234,6 +250,8 @@ private fun ArthaSutraRoot(
     var enabledAgents by remember { mutableStateOf(tokenStore.enabledAgents) }
     var disclaimerAccepted by remember { mutableStateOf(tokenStore.disclaimerAccepted) }
     var disclaimerAcceptedAt by remember { mutableStateOf(tokenStore.disclaimerAcceptedAt) }
+    var connectorUrl by remember { mutableStateOf(tokenStore.connectorUrl) }
+    var connectorPrefix by remember { mutableStateOf(tokenStore.connectorPrefix) }
     var showQuickSettings by remember { mutableStateOf(false) }
 
     var alertsStatus by remember { mutableStateOf(JSONObject()) }
@@ -265,12 +283,29 @@ private fun ArthaSutraRoot(
         }
     }
 
+    suspend fun syncConnectorLink(tok: String) {
+        val linkRes = ArthaSutraApi.getConnectorLink(tok)
+        if (linkRes.ok) {
+            val pfx = linkRes.json.optString("tokenPrefix")
+            if (pfx.isNotBlank()) {
+                connectorPrefix = pfx
+                tokenStore.connectorPrefix = pfx
+            }
+            val freshUrl = linkRes.json.optString("connectorUrl")
+            if (freshUrl.isNotBlank() && freshUrl != "null") {
+                connectorUrl = freshUrl
+                tokenStore.connectorUrl = freshUrl
+            }
+        }
+    }
+
     suspend fun refreshAll(): Boolean {
         val tok = tokenStore.accessToken
         if (tok.isBlank()) return false
         isRefreshing = true
         return try {
             syncDisclaimerIfNeeded(tok)
+            syncConnectorLink(tok)
             val stRes = ArthaSutraApi.getAlertsStatus(tok)
             if (stRes.ok) {
                 alertsStatus = stRes.json
@@ -459,6 +494,8 @@ private fun ArthaSutraRoot(
                 when (selectedTab) {
                     0 -> ProfileTab(
                         userId = userId,
+                        connectorUrl = connectorUrl,
+                        connectorPrefix = connectorPrefix,
                         alertsStatus = alertsStatus,
                         memoryJson = memoryJson,
                         kiteConnected = kiteConnected,
@@ -548,11 +585,48 @@ private fun ArthaSutraRoot(
                             scope.launch { snackbar.showSnackbar("Copied $label") }
                         },
                         onOpenUrl = onOpenExternal,
+                        onOpenNativeApp = onOpenNativeApp,
+                        onRotateConnectorLink = {
+                            scope.launch {
+                                val r = ArthaSutraApi.rotateConnectorLink(tokenStore.accessToken)
+                                if (r.ok) {
+                                    val fresh = r.json.optString("connectorUrl")
+                                    val pfx = r.json.optString("tokenPrefix")
+                                    if (fresh.isNotBlank()) {
+                                        connectorUrl = fresh
+                                        tokenStore.connectorUrl = fresh
+                                    }
+                                    if (pfx.isNotBlank()) {
+                                        connectorPrefix = pfx
+                                        tokenStore.connectorPrefix = pfx
+                                    }
+                                    snackbar.showSnackbar("New personal link ready")
+                                } else {
+                                    snackbar.showSnackbar("Could not reset link: ${r.error}")
+                                }
+                            }
+                        },
+                        onRevokeConnectorLink = {
+                            scope.launch {
+                                val r = ArthaSutraApi.revokeConnectorLink(tokenStore.accessToken)
+                                if (r.ok) {
+                                    connectorUrl = ""
+                                    connectorPrefix = ""
+                                    tokenStore.connectorUrl = ""
+                                    tokenStore.connectorPrefix = ""
+                                    snackbar.showSnackbar("Personal link revoked")
+                                } else {
+                                    snackbar.showSnackbar("Could not revoke link: ${r.error}")
+                                }
+                            }
+                        },
                         onRefresh = { scope.launch { refreshAll() } },
                         onSignOut = {
                             tokenStore.clearSession()
                             isLoggedIn = false
                             userId = ""
+                            connectorUrl = ""
+                            connectorPrefix = ""
                         },
                     )
                     1 -> WatchlistTab(

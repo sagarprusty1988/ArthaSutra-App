@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arthasutra.app.data.AiApp
 import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.security.AppCheckManager
 import kotlinx.coroutines.delay
@@ -233,6 +234,8 @@ fun ThemeModeSelector(
 @Composable
 fun ProfileTab(
     userId: String,
+    connectorUrl: String = "",
+    connectorPrefix: String = "",
     alertsStatus: JSONObject,
     memoryJson: JSONObject,
     kiteConnected: Boolean,
@@ -250,6 +253,9 @@ fun ProfileTab(
     onSendTestAlert: () -> Unit,
     onCopyText: (label: String, text: String) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenNativeApp: (packageName: String, fallbackUrl: String) -> Unit = { _, url -> onOpenUrl(url) },
+    onRotateConnectorLink: () -> Unit = {},
+    onRevokeConnectorLink: () -> Unit = {},
     onRefresh: () -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -257,6 +263,7 @@ fun ProfileTab(
     var showMcpInfo by remember { mutableStateOf(false) }
     var showDisclaimer by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var selectedAiApp by remember { mutableStateOf<AiApp?>(null) }
     var lastCopiedApp by remember { mutableStateOf("") }
 
     LaunchedEffect(lastCopiedApp) {
@@ -394,7 +401,12 @@ fun ProfileTab(
                             IconBadge(Icons.Rounded.AutoAwesome, colors.purple)
                             Column {
                                 Text("Connect Your AI App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("Tap to copy • Paste in Connectors", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    if (connectorUrl.isNotBlank()) "Your personal link is ready • Tap an app"
+                                    else "Tap an app for easy 1-minute setup",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (connectorUrl.isNotBlank()) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                         IconButton(onClick = { showMcpInfo = true }) {
@@ -412,11 +424,7 @@ fun ProfileTab(
                             tint = colors.amber,
                             copied = lastCopiedApp == "Claude",
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                lastCopiedApp = "Claude"
-                                onCopyText("Claude link", mcpUrl)
-                                onOpenUrl("https://claude.ai/settings/connectors")
-                            },
+                            onClick = { selectedAiApp = AiApp.CLAUDE },
                         )
                         AiAppTile(
                             name = "Gemini",
@@ -424,11 +432,7 @@ fun ProfileTab(
                             tint = colors.blue,
                             copied = lastCopiedApp == "Gemini",
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                lastCopiedApp = "Gemini"
-                                onCopyText("Gemini link", mcpUrl)
-                                onOpenUrl("https://gemini.google.com/")
-                            },
+                            onClick = { selectedAiApp = AiApp.GEMINI },
                         )
                         AiAppTile(
                             name = "ChatGPT",
@@ -436,11 +440,7 @@ fun ProfileTab(
                             tint = colors.green,
                             copied = lastCopiedApp == "ChatGPT",
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                lastCopiedApp = "ChatGPT"
-                                onCopyText("ChatGPT link", openApiUrl)
-                                onOpenUrl("https://chatgpt.com/gpts")
-                            },
+                            onClick = { selectedAiApp = AiApp.CHATGPT },
                         )
                     }
                 }
@@ -622,7 +622,24 @@ fun ProfileTab(
                             OutlinedButton(onClick = { onCopyText("MCP URL", mcpUrl) }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text("Copy MCP: $mcpUrl", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Copy OAuth MCP: $mcpUrl", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (connectorUrl.isNotBlank()) {
+                                OutlinedButton(onClick = { onCopyText("Personal Link", connectorUrl) }, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.padding(horizontal = 4.dp))
+                                    Text("Copy Personal Link (${connectorPrefix.ifBlank { "active" }})", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onRotateConnectorLink, modifier = Modifier.weight(1f)) {
+                                    Text(if (connectorPrefix.isNotBlank()) "Rotate Link" else "Create Link", style = MaterialTheme.typography.labelSmall)
+                                }
+                                if (connectorPrefix.isNotBlank()) {
+                                    OutlinedButton(onClick = onRevokeConnectorLink, modifier = Modifier.weight(1f)) {
+                                        Text("Revoke Link", style = MaterialTheme.typography.labelSmall, color = colors.red)
+                                    }
+                                }
                             }
                             OutlinedButton(onClick = { onCopyText("OpenAPI URL", openApiUrl) }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -675,6 +692,23 @@ fun ProfileTab(
                 Text("Sign Out")
             }
         }
+    }
+
+    selectedAiApp?.let { aiApp ->
+        AiSetupSheet(
+            app = aiApp,
+            personalConnectorUrl = connectorUrl,
+            fallbackMcpUrl = mcpUrl,
+            connectorPrefix = connectorPrefix,
+            onDismiss = { selectedAiApp = null },
+            onCopyLink = { label, url ->
+                lastCopiedApp = aiApp.displayName
+                onCopyText(label, url)
+            },
+            onOpenUrl = onOpenUrl,
+            onOpenNativeApp = onOpenNativeApp,
+            onRotateLink = onRotateConnectorLink,
+        )
     }
 
     if (showMcpInfo) {

@@ -66,6 +66,14 @@ class TokenStore(
         get() = prefs.getBoolean(KEY_DISCLAIMER_SYNCED, false)
         set(value) = prefs.edit().putBoolean(KEY_DISCLAIMER_SYNCED, value).apply()
 
+    var connectorUrl: String
+        get() = prefs.getString(KEY_CONNECTOR_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CONNECTOR_URL, value).apply()
+
+    var connectorPrefix: String
+        get() = prefs.getString(KEY_CONNECTOR_PREFIX, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CONNECTOR_PREFIX, value).apply()
+
     fun isLoggedIn(): Boolean = accessToken.isNotBlank()
 
     fun clearSession() {
@@ -75,6 +83,8 @@ class TokenStore(
             .remove(KEY_PKCE_VERIFIER)
             .remove(KEY_PKCE_STATE)
             .remove(KEY_DISCLAIMER_SYNCED)
+            .remove(KEY_CONNECTOR_URL)
+            .remove(KEY_CONNECTOR_PREFIX)
             .apply()
     }
 
@@ -90,6 +100,8 @@ class TokenStore(
         private const val KEY_DISCLAIMER_ACCEPTED = "disclaimer_accepted"
         private const val KEY_DISCLAIMER_AT = "disclaimer_accepted_at"
         private const val KEY_DISCLAIMER_SYNCED = "disclaimer_synced"
+        private const val KEY_CONNECTOR_URL = "connector_url"
+        private const val KEY_CONNECTOR_PREFIX = "connector_prefix"
 
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"

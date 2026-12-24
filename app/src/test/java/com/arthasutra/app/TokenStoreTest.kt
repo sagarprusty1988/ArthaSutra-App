@@ -48,6 +48,8 @@ class TokenStoreTest {
         store.disclaimerAccepted = true
         store.disclaimerAcceptedAt = "2026-12-24T15:00:00Z"
         store.disclaimerSynced = true
+        store.connectorUrl = "https://example.workers.dev/mcp/u/mk_abc"
+        store.connectorPrefix = "mk_abc1234..."
         store.enabledAgents = setOf("market", "alerts")
 
         assertTrue(store.isLoggedIn())
@@ -61,6 +63,8 @@ class TokenStoreTest {
         assertEquals("", store.pkceVerifier)
         assertEquals("", store.pkceState)
         assertFalse(store.disclaimerSynced)
+        assertEquals("", store.connectorUrl)
+        assertEquals("", store.connectorPrefix)
 
         // User UX preferences retained
         assertEquals(TokenStore.THEME_DARK, store.themeMode)

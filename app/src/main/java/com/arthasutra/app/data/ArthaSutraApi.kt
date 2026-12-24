@@ -244,6 +244,15 @@ object ArthaSutraApi {
         return request("/api/memory/preferences", method = "POST", jsonBody = payload, token = token)
     }
 
+    suspend fun getConnectorLink(token: String): ApiResult =
+        request("/api/mcp/connector-link", method = "GET", token = token)
+
+    suspend fun rotateConnectorLink(token: String): ApiResult =
+        request("/api/mcp/connector-link/rotate", method = "POST", jsonBody = JSONObject(), token = token)
+
+    suspend fun revokeConnectorLink(token: String): ApiResult =
+        request("/api/mcp/connector-link", method = "DELETE", token = token)
+
     suspend fun request(
         path: String,
         method: String = "GET",

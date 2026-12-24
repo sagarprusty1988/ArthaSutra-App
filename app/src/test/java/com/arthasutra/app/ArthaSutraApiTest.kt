@@ -196,4 +196,32 @@ class ArthaSutraApiTest {
         assertEquals(400, res.statusCode)
         assertEquals("Invalid emailTo address", res.error)
     }
+
+    @Test
+    fun connectorLinkEndpointsUseCorrectMethodsAndBearerAuth() = runTest {
+        repeat(3) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"hasLink":true,"connectorUrl":"https://x/mcp/u/mk_123"}"""),
+            )
+        }
+
+        ArthaSutraApi.getConnectorLink("tokA")
+        val getReq = server.takeRequest()
+        assertEquals("GET", getReq.method)
+        assertEquals("/api/mcp/connector-link", getReq.path)
+        assertEquals("Bearer tokA", getReq.getHeader("Authorization"))
+
+        ArthaSutraApi.rotateConnectorLink("tokA")
+        val rotReq = server.takeRequest()
+        assertEquals("POST", rotReq.method)
+        assertEquals("/api/mcp/connector-link/rotate", rotReq.path)
+
+        ArthaSutraApi.revokeConnectorLink("tokA")
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertEquals("/api/mcp/connector-link", delReq.path)
+    }
 }
