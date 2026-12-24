@@ -3,6 +3,7 @@ package com.arthasutra.app.data
 import android.net.Uri
 import android.util.Base64
 import com.arthasutra.app.BuildConfig
+import com.arthasutra.app.security.AppCheckManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -76,6 +77,7 @@ object ArthaSutraApi {
 
     suspend fun passwordLogin(email: String, password: String): ApiResult = withContext(Dispatchers.IO) {
         try {
+            val appCheckToken = AppCheckManager.getTokenOrNull()
             val conn = (URL("${baseUrl()}/auth/password").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 instanceFollowRedirects = false
@@ -84,6 +86,9 @@ object ArthaSutraApi {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 setRequestProperty("User-Agent", "ArthaSutra-Android/1.0")
+                if (!appCheckToken.isNullOrBlank()) {
+                    setRequestProperty("X-Firebase-AppCheck", appCheckToken)
+                }
             }
             val form = "email=${URLEncoder.encode(email.trim(), "UTF-8")}" +
                 "&password=${URLEncoder.encode(password, "UTF-8")}"
@@ -245,12 +250,16 @@ object ArthaSutraApi {
         token: String = "",
     ): ApiResult = withContext(Dispatchers.IO) {
         try {
+            val appCheckToken = AppCheckManager.getTokenOrNull()
             val conn = (URL("${baseUrl()}$path").openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 15000
                 readTimeout = 20000
                 setRequestProperty("User-Agent", "ArthaSutra-Android/1.0")
                 setRequestProperty("Accept", "application/json")
+                if (!appCheckToken.isNullOrBlank()) {
+                    setRequestProperty("X-Firebase-AppCheck", appCheckToken)
+                }
                 if (token.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer $token")
                 }

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.data.TokenStore
+import com.arthasutra.app.security.AppCheckManager
 import com.arthasutra.app.ui.HistoryTab
 import com.arthasutra.app.ui.KiteSyncTab
 import com.arthasutra.app.ui.LoginScreen
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tokenStore = TokenStore(applicationContext)
+        AppCheckManager.init(applicationContext)
         pendingOAuthUri = intent?.data
 
         setContent {

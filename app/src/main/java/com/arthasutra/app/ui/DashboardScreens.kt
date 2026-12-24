@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.arthasutra.app.data.ArthaSutraApi
+import com.arthasutra.app.security.AppCheckManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -539,6 +540,12 @@ fun ProfileTab(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
                         HorizontalDivider()
                         Text("User ID: $userId", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                        Text(
+                            "App Check: ${AppCheckManager.statusSummary}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Text(
                             "Email Mode: ${emailObj.optString("mode")} (${emailObj.optString("recipientSource")}) | WA Mode: ${waObj.optString("mode")}",
                             style = MaterialTheme.typography.labelSmall,

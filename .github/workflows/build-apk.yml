@@ -22,6 +22,17 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Write Firebase config (if secret set)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Injected app/google-services.json from secret."
+          else
+            echo "GOOGLE_SERVICES_JSON secret not set; building without Firebase App Check config."
+          fi
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
