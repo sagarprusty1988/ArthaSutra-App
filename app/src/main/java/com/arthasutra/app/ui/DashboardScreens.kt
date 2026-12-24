@@ -2,11 +2,13 @@ package com.arthasutra.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +38,8 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
@@ -751,13 +756,15 @@ fun WatchlistTab(
     val colors = semanticColors()
     var showAdd by remember { mutableStateOf(false) }
     var pendingDeleteSymbol by remember { mutableStateOf<String?>(null) }
+    var expandedKey by remember { mutableStateOf<String?>(null) }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -771,7 +778,11 @@ fun WatchlistTab(
                     IconBadge(Icons.Rounded.Bookmark, colors.blue)
                     Column {
                         Text("My Watchlist", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("${items.size} stocks tracked", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "${items.size} ${if (items.size == 1) "item" else "items"} • Tap card for chart",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -783,7 +794,7 @@ fun WatchlistTab(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             if (items.isEmpty()) {
                 Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
@@ -796,26 +807,52 @@ fun WatchlistTab(
                         Text("Your watchlist is empty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Tap Add to follow your favorite stocks and price targets.",
+                            "Tap Add to follow stocks, ETFs, or mutual funds.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(items) { item ->
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
+                    items(items, key = { it.optString("symbol") + "_" + it.optString("exchange", "NSE") }) { item ->
                         val symbol = item.optString("symbol")
                         val exchange = item.optString("exchange", "NSE")
-                        val price = item.optDouble("price", Double.NaN)
+                        val cardKey = "${symbol}_$exchange"
+                        val isExpanded = expandedKey == cardKey
+                        val displayName = cleanItemDisplayName(item)
+                        val typeLabel = cleanAssetTypeLabel(item)
+                        val isMf = item.optString("assetType", item.optString("asset_type")).equals("MF", true) ||
+                            typeLabel == "Mutual Fund"
+                        val price = item.optDouble("nav", item.optDouble("price", Double.NaN))
                         val chg = item.optDouble("changePct", Double.NaN)
-                        val isUp = !chg.isNaN() && chg >= 0.0
-                        val trendColor = if (isUp) colors.green else colors.red
-                        val kiteUrl = item.optString("openInKite").ifBlank { "https://kite.zerodha.com/chart/ext/tvc/$exchange/$symbol" }
+                        val isUp = chg.isNaN() || chg >= 0.0
+                        val trendColor = if (isMf) colors.blue else if (isUp) colors.green else colors.red
+                        val openUrl = if (isMf) {
+                            item.optString("openInCoin").ifBlank { "https://coin.zerodha.com/dashboard/mf/discover" }
+                        } else {
+                            item.optString("openInKite").ifBlank { "https://kite.zerodha.com/chart/ext/tvc/$exchange/$symbol" }
+                        }
                         val triggers = item.optJSONArray("triggers") ?: JSONArray()
+                        val closes = item.optJSONArray("recentCloses").toDoubleList()
+                        val prevClose = item.optDouble("prevClose", Double.NaN).takeIf { !it.isNaN() }
+                        val targetBuy = item.optDouble("targetBuy", item.optDouble("target_buy", Double.NaN)).takeIf { !it.isNaN() }
+                        val targetSell = item.optDouble("targetSell", item.optDouble("target_sell", Double.NaN)).takeIf { !it.isNaN() }
+                        val low52 = item.optDouble("low52w", Double.NaN).takeIf { !it.isNaN() }
+                        val high52 = item.optDouble("high52w", Double.NaN).takeIf { !it.isNaN() }
+                        val noteText = item.optString("note").trim()
+                        val fundHouse = item.optString("fundHouse").trim()
+                        val navDate = item.optString("navDate").trim()
 
-                        // Google Finance-style 2-row card (handles narrow phones & large fonts gracefully)
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandedKey = if (isExpanded) null else cardKey },
+                            shape = RoundedCornerShape(22.dp),
+                        ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -828,43 +865,139 @@ fun WatchlistTab(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
                                         IconBadge(
-                                            if (isUp) Icons.Rounded.TrendingUp else Icons.Rounded.TrendingDown,
+                                            when {
+                                                isMf -> Icons.Rounded.AccountBalanceWallet
+                                                isUp -> Icons.Rounded.TrendingUp
+                                                else -> Icons.Rounded.TrendingDown
+                                            },
                                             trendColor,
                                         )
                                         Column {
-                                            Text(symbol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(exchange, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(
+                                                displayName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = if (isExpanded) 3 else 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                if (displayName != symbol && symbol.isNotBlank()) "$typeLabel • $symbol" else typeLabel,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        if (!price.isNaN()) {
-                                            Text(formatInr(price), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            if (!price.isNaN()) {
+                                                Text(
+                                                    if (isMf) "NAV ${formatInr(price)}" else formatInr(price),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                            if (!chg.isNaN() && !isMf) {
+                                                Spacer(Modifier.height(2.dp))
+                                                StatusPill("${if (isUp) "+" else ""}%.2f%%".format(chg), trendColor)
+                                            } else if (isMf && navDate.isNotBlank()) {
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(navDate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
                                         }
-                                        if (!chg.isNaN()) {
-                                            Spacer(Modifier.height(2.dp))
-                                            StatusPill("${if (isUp) "+" else ""}%.2f%%".format(chg), trendColor)
-                                        }
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isExpanded) "Collapse" else "Expand chart",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
-                                HorizontalDivider()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (triggers.length() > 0) {
-                                        StatusPill("Target Reached!", colors.amber)
-                                    } else {
-                                        Spacer(Modifier.size(1.dp))
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(onClick = { onOpenUrl(kiteUrl) }) {
-                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.padding(horizontal = 3.dp))
-                                            Text("Chart")
+
+                                if (triggers.length() > 0 && !isExpanded) {
+                                    StatusPill("Target Reached!", colors.amber)
+                                }
+
+                                AnimatedVisibility(visible = isExpanded) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        HorizontalDivider()
+                                        if (triggers.length() > 0) {
+                                            StatusPill("Target Reached!", colors.amber)
                                         }
-                                        IconButton(onClick = { pendingDeleteSymbol = symbol }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove $symbol", tint = colors.red)
+                                        if (!isMf) {
+                                            SparklineChart(
+                                                points = closes,
+                                                lineColor = trendColor,
+                                                referenceValue = targetBuy ?: prevClose,
+                                            )
+                                        }
+                                        if (!price.isNaN() && targetBuy != null && targetSell != null && targetSell > targetBuy) {
+                                            RangePositionBar(
+                                                current = price,
+                                                low = targetBuy,
+                                                high = targetSell,
+                                                lowLabel = "Buy ${formatInr(targetBuy, 0)}",
+                                                highLabel = "Sell ${formatInr(targetSell, 0)}",
+                                                color = colors.amber,
+                                            )
+                                        } else if (!price.isNaN() && low52 != null && high52 != null && high52 > low52) {
+                                            RangePositionBar(
+                                                current = price,
+                                                low = low52,
+                                                high = high52,
+                                                lowLabel = "52W Low ${formatInr(low52, 0)}",
+                                                highLabel = "52W High ${formatInr(high52, 0)}",
+                                                color = trendColor,
+                                            )
+                                        }
+
+                                        if (isMf) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                MetricCell("Fund House", fundHouse.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                                MetricCell("NAV Date", navDate.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                            }
+                                        } else {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                MetricCell("Buy Target", targetBuy?.let { formatInr(it) } ?: "Not set", modifier = Modifier.weight(1f))
+                                                MetricCell("Sell Target", targetSell?.let { formatInr(it) } ?: "Not set", modifier = Modifier.weight(1f))
+                                            }
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                MetricCell("52W Low", low52?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                                MetricCell("52W High", high52?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                            }
+                                        }
+
+                                        if (noteText.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    noteText,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(10.dp),
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            TextButton(onClick = { onOpenUrl(openUrl) }) {
+                                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.padding(horizontal = 3.dp))
+                                                Text(if (isMf) "Open Coin" else "Open Chart")
+                                            }
+                                            Spacer(Modifier.padding(horizontal = 4.dp))
+                                            TextButton(onClick = { pendingDeleteSymbol = symbol }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove $symbol", modifier = Modifier.size(18.dp), tint = colors.red)
+                                                Spacer(Modifier.padding(horizontal = 2.dp))
+                                                Text("Remove", color = colors.red)
+                                            }
                                         }
                                     }
                                 }
@@ -885,10 +1018,10 @@ fun WatchlistTab(
         AlertDialog(
             onDismissRequest = { showAdd = false },
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Track a Stock", fontWeight = FontWeight.Bold) },
+            title = { Text("Track a Stock or Fund", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = sym, onValueChange = { sym = it.uppercase() }, label = { Text("Stock Symbol (e.g. INFY)") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(value = sym, onValueChange = { sym = it.uppercase() }, label = { Text("Symbol / Fund Code (e.g. INFY)") }, singleLine = true, shape = RoundedCornerShape(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("NSE", "BSE").forEach { option ->
                             FilterChip(
@@ -968,7 +1101,11 @@ fun HistoryTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Activity & History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    "${alerts.size} alerts • ${notes.size} notes",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh history") }
                     Button(onClick = { showNoteDialog = true }, shape = RoundedCornerShape(16.dp)) {
@@ -979,18 +1116,18 @@ fun HistoryTab(
                 }
             }
 
-            // Alerts Feed
+            // Alerts Feed (ALL entries)
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Recent Alerts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Notifications Sent (${alerts.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     if (alerts.isEmpty()) {
-                        Text("No alerts sent yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("No notifications sent yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         alerts.forEachIndexed { idx, a ->
                             val ch = a.optString("channel")
                             val rawStatus = a.optString("status")
                             val detail = a.optString("detail")
-                            val timeLabel = formatFriendlyTimestamp(a.optString("created_at", a.optString("createdAt")))
+                            val timeLabel = formatFriendlyTimestamp(a.optString("createdAt", a.optString("created_at")))
                             val friendlyStatus = when (rawStatus) {
                                 "sent", "sent_via_gmail_api" -> "Delivered"
                                 "deep_link_ready" -> "Tap to Send"
@@ -1019,7 +1156,7 @@ fun HistoryTab(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            a.optString("subject"),
+                                            a.optString("subject").ifBlank { "Market Alert" },
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 2,
@@ -1028,11 +1165,14 @@ fun HistoryTab(
                                         )
                                         StatusPill(friendlyStatus, pillColor)
                                     }
-                                    Text(
-                                        "To: ${a.optString("recipient")}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    val recipient = a.optString("recipient")
+                                    if (recipient.isNotBlank()) {
+                                        Text(
+                                            "To: $recipient",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     if (timeLabel.isNotBlank()) {
                                         Text(
                                             timeLabel,
@@ -1067,7 +1207,7 @@ fun HistoryTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(m.optString("symbol"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                Text(cleanItemDisplayName(m), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                 StatusPill("${if (pct >= 0) "+" else ""}%.2f%%".format(pct), if (pct >= 0) colors.green else colors.red)
                             }
                         }
@@ -1075,18 +1215,18 @@ fun HistoryTab(
                 }
             }
 
-            // Notes
+            // Notes (ALL entries)
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         IconBadge(Icons.Rounded.EditNote, colors.amber)
-                        Text("My Investment Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("My Investment Notes (${notes.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     }
                     if (notes.isEmpty()) {
                         Text("No notes yet. Tap Note to save a reminder or stock idea.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         notes.forEachIndexed { idx, n ->
-                            val noteTime = formatFriendlyTimestamp(n.optString("created_at", n.optString("createdAt")))
+                            val noteTime = formatFriendlyTimestamp(n.optString("createdAt", n.optString("created_at")))
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("${n.optString("symbol")} • ${n.optString("title")}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                 Text(n.optString("content"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1101,6 +1241,7 @@ fun HistoryTab(
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -1133,6 +1274,15 @@ fun HistoryTab(
     }
 }
 
+private fun extractJsonObjectList(raw: Any?): List<JSONObject> {
+    val arr = when (raw) {
+        is JSONArray -> raw
+        is JSONObject -> raw.optJSONArray("data") ?: raw.optJSONArray("holdings")
+        else -> null
+    } ?: return emptyList()
+    return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KiteSyncTab(
@@ -1147,8 +1297,12 @@ fun KiteSyncTab(
 ) {
     val colors = semanticColors()
     var showAdd by remember { mutableStateOf(false) }
+    var expandedKey by remember { mutableStateOf<String?>(null) }
     val summary = portfolioJson.optJSONObject("summary") ?: JSONObject()
     val kiteSummary = portfolioJson.optJSONObject("kiteSummary")
+    val kiteLive = portfolioJson.optJSONObject("kiteLive")
+    val liveEqHoldings = extractJsonObjectList(kiteLive?.opt("holdings"))
+    val liveMfHoldings = extractJsonObjectList(kiteLive?.opt("mfHoldings") ?: kiteLive?.opt("mf_holdings"))
     val holdingsArr = portfolioJson.optJSONArray("holdings")
         ?: portfolioJson.optJSONArray("topHoldings")
         ?: JSONArray()
@@ -1159,148 +1313,365 @@ fun KiteSyncTab(
         onRefresh = onSyncFromKite,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
         ) {
-            Text("Portfolio & Kite Sync", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-
-            // Kite Visual Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconBadge(Icons.Rounded.AccountBalanceWallet, colors.orange)
-                        Column {
-                            Text(
-                                text = if (kiteConnected) "Zerodha Kite Linked" else "Link Zerodha Kite",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (kiteConnected) "Ready to sync live holdings & funds" else "Optional — sync your live holdings in 1 tap",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    if (kiteConnected && kiteSummary != null) {
-                        val tot = kiteSummary.optJSONObject("total") ?: JSONObject()
-                        val pnlVal = tot.optDouble("pnl", 0.0)
-                        val pnlColor = if (pnlVal >= 0.0) colors.green else colors.red
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IconBadge(Icons.Rounded.AccountBalanceWallet, colors.orange)
                             Column {
-                                Text("Current Value", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(formatInr(tot.optDouble("current", 0.0)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(
-                                    "${if (pnlVal >= 0) "+" else ""}${formatInr(pnlVal)} (%.2f%%)".format(tot.optDouble("returnPct", 0.0)),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = if (kiteConnected) "Zerodha Kite Linked" else "Link Zerodha Kite",
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = pnlColor,
+                                )
+                                Text(
+                                    text = if (kiteConnected) "Live holdings & mutual funds synced" else "Optional — sync your live holdings in 1 tap",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                        Button(onClick = onSyncFromKite, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                            Icon(Icons.Rounded.Sync, contentDescription = null)
-                            Spacer(Modifier.padding(horizontal = 4.dp))
-                            Text("Sync from Kite")
-                        }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { onConnectKite(ArthaSutraApi.kiteConnectUrl(userId)) },
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f).height(48.dp),
-                            ) { Text("Connect Kite") }
-                            OutlinedButton(
-                                onClick = onSyncFromKite,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f).height(48.dp),
-                            ) { Text("Refresh") }
+
+                        if (kiteConnected && kiteSummary != null) {
+                            val tot = kiteSummary.optJSONObject("total") ?: JSONObject()
+                            val pnlVal = tot.optDouble("pnl", 0.0)
+                            val pnlColor = if (pnlVal >= 0.0) colors.green else colors.red
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Text("Current Value", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(formatInr(tot.optDouble("current", 0.0)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("P&L", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "${if (pnlVal >= 0) "+" else ""}${formatInr(pnlVal)} (%.2f%%)".format(tot.optDouble("returnPct", 0.0)),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = pnlColor,
+                                    )
+                                }
+                            }
+                            Button(onClick = onSyncFromKite, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                                Icon(Icons.Rounded.Sync, contentDescription = null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text("Sync from Kite")
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = { onConnectKite(ArthaSutraApi.kiteConnectUrl(userId)) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                ) { Text("Connect Kite") }
+                                OutlinedButton(
+                                    onClick = onSyncFromKite,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                ) { Text("Refresh") }
+                            }
                         }
                     }
                 }
             }
 
-            // Manual Holdings Card + Sync to Kite
-            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("My Holdings (${holdings.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            if (summary.length() > 0) {
-                                val pnlVal = summary.optDouble("totalPnl", 0.0)
-                                Text(
-                                    "Invested ${formatInr(summary.optDouble("totalInvested", 0.0), 0)} • P&L ${if (pnlVal >= 0) "+" else ""}${formatInr(pnlVal, 0)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (pnlVal >= 0) colors.green else colors.red,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                        Button(onClick = { showAdd = true }, shape = RoundedCornerShape(16.dp)) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.padding(horizontal = 2.dp))
-                            Text("Add")
+            // Manual Holdings Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("My Holdings (${holdings.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        if (summary.length() > 0 && holdings.isNotEmpty()) {
+                            val pnlVal = summary.optDouble("totalPnl", 0.0)
+                            Text(
+                                "Invested ${formatInr(summary.optDouble("totalInvested", 0.0), 0)} • P&L ${if (pnlVal >= 0) "+" else ""}${formatInr(pnlVal, 0)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (pnlVal >= 0) colors.green else colors.red,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
                     }
+                    Button(onClick = { showAdd = true }, shape = RoundedCornerShape(16.dp)) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.padding(horizontal = 2.dp))
+                        Text("Add")
+                    }
+                }
+            }
 
-                    if (holdings.isEmpty()) {
+            if (holdings.isEmpty()) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
                         Text(
-                            "No manual holdings yet. Add one here or sync directly from Zerodha Kite above.",
+                            "No manual holdings yet. Tap Add or link Zerodha Kite above.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(18.dp),
                         )
+                    }
+                }
+            } else {
+                items(holdings, key = { "m_" + it.optString("symbol") + "_" + it.optString("exchange", "NSE") }) { h ->
+                    val sym = h.optString("symbol")
+                    val exch = h.optString("exchange", "NSE")
+                    val assetType = h.optString("assetType", h.optString("asset_type", "EQ"))
+                    val isMf = assetType.equals("MF", ignoreCase = true) || cleanAssetTypeLabel(h) == "Mutual Fund"
+                    val displayName = cleanItemDisplayName(h)
+                    val typeLabel = cleanAssetTypeLabel(h)
+                    val qty = h.optDouble("quantity", 0.0)
+                    val avgPrice = h.optDouble("avgPrice", h.optDouble("avg_price", 0.0))
+                    val curPrice = h.optDouble("nav", h.optDouble("price", Double.NaN))
+                    val invested = h.optDouble("invested", qty * avgPrice)
+                    val curVal = h.optDouble("currentValue", if (!curPrice.isNaN()) qty * curPrice else invested)
+                    val pnl = h.optDouble("pnl", curVal - invested)
+                    val pnlPct = h.optDouble("pnlPct", if (invested > 0) (pnl / invested) * 100.0 else 0.0)
+                    val isUp = pnl >= 0.0
+                    val trendColor = if (isUp) colors.green else colors.red
+                    val closes = h.optJSONArray("recentCloses").toDoubleList()
+                    val low52 = h.optDouble("low52w", Double.NaN).takeIf { !it.isNaN() }
+                    val high52 = h.optDouble("high52w", Double.NaN).takeIf { !it.isNaN() }
+                    val targetUrl = if (isMf) {
+                        h.optString("openInCoin").ifBlank { "https://coin.zerodha.com/dashboard/mf/discover" }
                     } else {
-                        holdings.forEachIndexed { idx, h ->
-                            val sym = h.optString("symbol")
-                            val exch = h.optString("exchange", "NSE")
-                            val assetType = h.optString("asset_type", h.optString("assetType", "EQ"))
-                            val targetUrl = if (assetType.equals("MF", ignoreCase = true)) {
-                                "https://coin.zerodha.com/dashboard/mf/discover"
-                            } else {
-                                "https://kite.zerodha.com/chart/ext/tvc/$exch/$sym"
-                            }
+                        h.optString("openInKite").ifBlank { "https://kite.zerodha.com/chart/ext/tvc/$exch/$sym" }
+                    }
+                    val cardKey = "m_${sym}_$exch"
+                    val isExpanded = expandedKey == cardKey
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandedKey = if (isExpanded) null else cardKey },
+                        shape = RoundedCornerShape(22.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(sym, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
                                     Text(
-                                        "${h.optDouble("quantity", 0.0)} units @ ${formatInr(h.optDouble("avg_price", 0.0))}",
+                                        displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = if (isExpanded) 3 else 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "$typeLabel • ${"%.2f".format(qty).trimEnd('0').trimEnd('.')} units",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                OutlinedButton(
-                                    onClick = { onOpenUrl(targetUrl) },
-                                    shape = RoundedCornerShape(14.dp),
-                                ) {
-                                    Text(if (assetType.equals("MF", true)) "Open Coin" else "Sync to Kite")
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(formatInr(curVal, 0), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.height(2.dp))
+                                        StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pnlPct), trendColor)
+                                    }
+                                    Icon(
+                                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (isExpanded) "Collapse" else "Expand overview",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                            if (idx < holdings.lastIndex) {
-                                HorizontalDivider()
+                            AnimatedVisibility(visible = isExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    HorizontalDivider()
+                                    if (!isMf) {
+                                        SparklineChart(
+                                            points = closes,
+                                            lineColor = trendColor,
+                                            referenceValue = avgPrice.takeIf { it > 0 },
+                                        )
+                                    }
+                                    if (!curPrice.isNaN() && low52 != null && high52 != null && high52 > low52) {
+                                        RangePositionBar(
+                                            current = curPrice,
+                                            low = low52,
+                                            high = high52,
+                                            lowLabel = "52W Low ${formatInr(low52, 0)}",
+                                            highLabel = "52W High ${formatInr(high52, 0)}",
+                                            color = trendColor,
+                                        )
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        MetricCell("Avg. Buy", formatInr(avgPrice), modifier = Modifier.weight(1f))
+                                        MetricCell(if (isMf) "Latest NAV" else "Current Price", if (!curPrice.isNaN()) formatInr(curPrice) else "—", modifier = Modifier.weight(1f))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        MetricCell("Invested", formatInr(invested, 0), modifier = Modifier.weight(1f))
+                                        MetricCell("P&L", "${if (isUp) "+" else ""}${formatInr(pnl, 0)}", valueColor = trendColor, modifier = Modifier.weight(1f))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        OutlinedButton(
+                                            onClick = { onOpenUrl(targetUrl) },
+                                            shape = RoundedCornerShape(14.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.padding(horizontal = 3.dp))
+                                            Text(if (isMf) "Open Coin" else "Sync to Kite")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Kite Equity Holdings (ALL entries)
+            if (liveEqHoldings.isNotEmpty()) {
+                item {
+                    Text(
+                        "Kite Stocks (${liveEqHoldings.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                itemsIndexed(liveEqHoldings, key = { idx, eq -> "ke_${idx}_${eq.optString("tradingsymbol", eq.optString("symbol"))}" }) { idx, eq ->
+                    val sym = eq.optString("tradingsymbol", eq.optString("symbol"))
+                    val exch = eq.optString("exchange", "NSE")
+                    val qty = eq.optDouble("quantity", 0.0) + eq.optDouble("t1_quantity", 0.0)
+                    val avg = eq.optDouble("average_price", 0.0)
+                    val ltp = eq.optDouble("last_price", 0.0)
+                    val curVal = qty * ltp
+                    val invVal = qty * avg
+                    val pnl = eq.optDouble("pnl", curVal - invVal)
+                    val pct = if (invVal > 0) (pnl / invVal) * 100.0 else 0.0
+                    val isUp = pnl >= 0.0
+                    val trendColor = if (isUp) colors.green else colors.red
+                    val cardKey = "ke_${idx}_$sym"
+                    val isExpanded = expandedKey == cardKey
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandedKey = if (isExpanded) null else cardKey },
+                        shape = RoundedCornerShape(22.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(cleanItemDisplayName(eq), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("$exch • ${"%.0f".format(qty)} shares", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(formatInr(curVal, 0), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pct), trendColor)
+                                }
+                            }
+                            AnimatedVisibility(visible = isExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    HorizontalDivider()
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        MetricCell("Avg. Buy", formatInr(avg), modifier = Modifier.weight(1f))
+                                        MetricCell("Live Price", formatInr(ltp), modifier = Modifier.weight(1f))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        MetricCell("Invested", formatInr(invVal, 0), modifier = Modifier.weight(1f))
+                                        MetricCell("P&L", "${if (isUp) "+" else ""}${formatInr(pnl, 0)}", valueColor = trendColor, modifier = Modifier.weight(1f))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        TextButton(onClick = { onOpenUrl("https://kite.zerodha.com/chart/ext/tvc/$exch/$sym") }) {
+                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.padding(horizontal = 3.dp))
+                                            Text("Open in Kite")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Kite Mutual Fund Holdings (ALL entries)
+            if (liveMfHoldings.isNotEmpty()) {
+                item {
+                    Text(
+                        "Kite Mutual Funds (${liveMfHoldings.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                itemsIndexed(liveMfHoldings, key = { idx, mf -> "km_${idx}_${mf.optString("folio", "")}_${mf.optString("tradingsymbol", mf.optString("fund"))}" }) { idx, mf ->
+                    val name = cleanItemDisplayName(mf)
+                    val qty = mf.optDouble("quantity", 0.0)
+                    val avg = mf.optDouble("average_price", 0.0)
+                    val nav = mf.optDouble("last_price", 0.0)
+                    val curVal = qty * nav
+                    val invVal = qty * avg
+                    val pnl = mf.optDouble("pnl", curVal - invVal)
+                    val pct = if (invVal > 0) (pnl / invVal) * 100.0 else 0.0
+                    val isUp = pnl >= 0.0
+                    val trendColor = if (isUp) colors.green else colors.red
+                    val cardKey = "km_${idx}_${mf.optString("folio")}_$name"
+                    val isExpanded = expandedKey == cardKey
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandedKey = if (isExpanded) null else cardKey },
+                        shape = RoundedCornerShape(22.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = if (isExpanded) 3 else 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Mutual Fund • ${"%.2f".format(qty)} units", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(formatInr(curVal, 0), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    StatusPill("${if (isUp) "+" else ""}%.2f%%".format(pct), trendColor)
+                                }
+                            }
+                            AnimatedVisibility(visible = isExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    HorizontalDivider()
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        MetricCell("Avg. NAV", formatInr(avg), modifier = Modifier.weight(1f))
+                                        MetricCell("Current NAV", formatInr(nav), modifier = Modifier.weight(1f))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        MetricCell("Invested", formatInr(invVal, 0), modifier = Modifier.weight(1f))
+                                        MetricCell("P&L", "${if (isUp) "+" else ""}${formatInr(pnl, 0)}", valueColor = trendColor, modifier = Modifier.weight(1f))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        TextButton(onClick = { onOpenUrl("https://coin.zerodha.com/dashboard/mf/discover") }) {
+                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.padding(horizontal = 3.dp))
+                                            Text("Open in Coin")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -175,7 +175,11 @@ object ArthaSutraApi {
         return request("/api/alerts/send", method = "POST", jsonBody = payload, token = token)
     }
 
-    suspend fun listWatchlist(token: String) = request("/api/watchlist?includeQuotes=true", token = token)
+    suspend fun getAlertsHistory(token: String, limit: Int = 100) =
+        request("/api/alerts/history?limit=$limit", token = token)
+
+    suspend fun listWatchlist(token: String) =
+        request("/api/watchlist?includeQuotes=true&showDetails=true", token = token)
 
     suspend fun addWatchlist(
         token: String,
@@ -198,7 +202,8 @@ object ArthaSutraApi {
     suspend fun removeWatchlist(token: String, symbol: String) =
         request("/api/watchlist/${URLEncoder.encode(symbol, "UTF-8")}?confirm=true", method = "DELETE", token = token)
 
-    suspend fun getPortfolio(token: String) = request("/api/portfolio?includeLivePrices=true", token = token)
+    suspend fun getPortfolio(token: String) =
+        request("/api/portfolio?includeLivePrices=true&showDetails=true", token = token)
 
     suspend fun saveHolding(
         token: String,
@@ -220,10 +225,11 @@ object ArthaSutraApi {
         return request("/api/portfolio", method = "POST", jsonBody = payload, token = token)
     }
 
-    suspend fun analyzePortfolio(token: String) = request("/api/portfolio/analyze", token = token)
+    suspend fun analyzePortfolio(token: String) =
+        request("/api/portfolio/analyze?showDetails=true", token = token)
 
     suspend fun searchNotes(token: String, query: String = "") =
-        request("/api/notes?q=${URLEncoder.encode(query, "UTF-8")}&limit=25", token = token)
+        request("/api/notes?q=${URLEncoder.encode(query, "UTF-8")}&limit=50", token = token)
 
     suspend fun saveNote(token: String, symbol: String, title: String, content: String): ApiResult {
         val payload = JSONObject()

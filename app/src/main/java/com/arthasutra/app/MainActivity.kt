@@ -10,31 +10,33 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -44,7 +46,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
@@ -61,7 +62,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -245,6 +249,7 @@ private fun ArthaSutraRoot(
     var isRefreshing by remember { mutableStateOf(false) }
     var loginStatus by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var activeOverlay by remember { mutableStateOf<String?>(null) } // "profile" | "notifications" | null
     var userId by remember { mutableStateOf(tokenStore.userId) }
     var developerMode by remember { mutableStateOf(tokenStore.developerMode) }
     var enabledAgents by remember { mutableStateOf(tokenStore.enabledAgents) }
@@ -252,7 +257,7 @@ private fun ArthaSutraRoot(
     var disclaimerAcceptedAt by remember { mutableStateOf(tokenStore.disclaimerAcceptedAt) }
     var connectorUrl by remember { mutableStateOf(tokenStore.connectorUrl) }
     var connectorPrefix by remember { mutableStateOf(tokenStore.connectorPrefix) }
-    var showQuickSettings by remember { mutableStateOf(false) }
+    var showLoginThemeSheet by remember { mutableStateOf(false) }
 
     var alertsStatus by remember { mutableStateOf(JSONObject()) }
     var memoryJson by remember { mutableStateOf(JSONObject()) }
@@ -327,8 +332,8 @@ private fun ArthaSutraRoot(
                 kiteConnected = pfRes.json.optBoolean("kiteConnected", false)
             }
 
-            val cfgRes = ArthaSutraApi.configureAlerts(tok)
-            if (cfgRes.ok) alertHistory = toList(cfgRes.json.optJSONArray("recentAlerts"))
+            val histRes = ArthaSutraApi.getAlertsHistory(tok)
+            if (histRes.ok) alertHistory = toList(histRes.json.optJSONArray("alerts"))
 
             val notesRes = ArthaSutraApi.searchNotes(tok)
             if (notesRes.ok) thesisNotes = toList(notesRes.json.optJSONArray("notes"))
@@ -401,16 +406,92 @@ private fun ArthaSutraRoot(
         }
     }
 
+    BackHandler(enabled = isLoggedIn && activeOverlay != null) {
+        activeOverlay = null
+    }
+
+    val avatarInitial = remember(userId, alertsStatus, memoryJson) {
+        val emailHint = alertsStatus.optJSONObject("config")?.optString("email_to").orEmpty()
+            .ifBlank { alertsStatus.optString("email").orEmpty() }
+            .ifBlank { memoryJson.optJSONObject("profile")?.optString("email").orEmpty() }
+        val clean = emailHint.substringBefore("@").trim()
+            .ifBlank { userId.substringAfter(":").trim() }
+        clean.firstOrNull()?.takeIf { it.isLetter() }?.uppercase() ?: ""
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             if (isLoggedIn) {
                 Column {
                     TopAppBar(
-                        title = { Text("ArthaSutra", fontWeight = FontWeight.SemiBold) },
+                        title = {
+                            Text(
+                                text = when (activeOverlay) {
+                                    "profile" -> "Profile & Settings"
+                                    "notifications" -> "Notifications & History"
+                                    else -> if (selectedTab == 0) "Watchlist" else "Portfolio"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        navigationIcon = {
+                            if (activeOverlay != null) {
+                                IconButton(onClick = { activeOverlay = null }) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                                }
+                            }
+                        },
                         actions = {
-                            IconButton(onClick = { showQuickSettings = true }) {
-                                Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                            if (activeOverlay == null) {
+                                IconButton(onClick = { activeOverlay = "notifications" }) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (alertHistory.isNotEmpty()) {
+                                                Badge {
+                                                    Text(if (alertHistory.size > 99) "99+" else "${alertHistory.size}")
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Notifications,
+                                            contentDescription = "Notifications and history",
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .padding(start = 2.dp, end = 12.dp)
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    MaterialTheme.colorScheme.primary,
+                                                    MaterialTheme.colorScheme.tertiary,
+                                                ),
+                                            ),
+                                        )
+                                        .clickable { activeOverlay = "profile" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (avatarInitial.isNotBlank()) {
+                                        Text(
+                                            text = avatarInitial,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.Person,
+                                            contentDescription = "Profile and settings",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
                             }
                         },
                     )
@@ -421,31 +502,19 @@ private fun ArthaSutraRoot(
             }
         },
         bottomBar = {
-            if (isLoggedIn) {
+            if (isLoggedIn && activeOverlay == null) {
                 NavigationBar {
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        icon = { Icon(Icons.Rounded.Person, contentDescription = "Profile") },
-                        label = { Text("Profile") },
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
                         icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
                         label = { Text("Watchlist") },
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Rounded.History, contentDescription = "History") },
-                        label = { Text("History") },
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
-                        icon = { Icon(Icons.Rounded.Sync, contentDescription = "Kite Sync") },
-                        label = { Text("Kite Sync") },
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = "Portfolio") },
+                        label = { Text("Portfolio") },
                     )
                 }
             }
@@ -468,7 +537,7 @@ private fun ArthaSutraRoot(
                             tokenStore.disclaimerSynced = false
                         }
                     },
-                    onOpenThemeSettings = { showQuickSettings = true },
+                    onOpenThemeSettings = { showLoginThemeSheet = true },
                     onGoogleSignIn = {
                         val authUrl = ArthaSutraApi.generatePkceAuthorizeUrl(tokenStore)
                         onOpenCustomTab(authUrl)
@@ -491,8 +560,8 @@ private fun ArthaSutraRoot(
                     onOpenUrl = onOpenCustomTab,
                 )
             } else {
-                when (selectedTab) {
-                    0 -> ProfileTab(
+                when (activeOverlay) {
+                    "profile" -> ProfileTab(
                         userId = userId,
                         connectorUrl = connectorUrl,
                         connectorPrefix = connectorPrefix,
@@ -623,41 +692,14 @@ private fun ArthaSutraRoot(
                         onRefresh = { scope.launch { refreshAll() } },
                         onSignOut = {
                             tokenStore.clearSession()
+                            activeOverlay = null
                             isLoggedIn = false
                             userId = ""
                             connectorUrl = ""
                             connectorPrefix = ""
                         },
                     )
-                    1 -> WatchlistTab(
-                        items = watchlistItems,
-                        isRefreshing = isRefreshing,
-                        onRefresh = { scope.launch { refreshAll() } },
-                        onAddStock = { sym, exch, buy, sell, note ->
-                            scope.launch {
-                                val r = ArthaSutraApi.addWatchlist(tokenStore.accessToken, sym, exch, buy, sell, note)
-                                if (r.ok) {
-                                    refreshAll()
-                                    snackbar.showSnackbar("Added $sym")
-                                } else {
-                                    snackbar.showSnackbar("Could not add: ${r.error}")
-                                }
-                            }
-                        },
-                        onRemoveStock = { sym ->
-                            scope.launch {
-                                val r = ArthaSutraApi.removeWatchlist(tokenStore.accessToken, sym)
-                                if (r.ok) {
-                                    refreshAll()
-                                    snackbar.showSnackbar("Removed $sym")
-                                } else {
-                                    snackbar.showSnackbar("Could not remove: ${r.error}")
-                                }
-                            }
-                        },
-                        onOpenUrl = onOpenExternal,
-                    )
-                    2 -> HistoryTab(
+                    "notifications" -> HistoryTab(
                         alerts = alertHistory,
                         notes = thesisNotes,
                         movers = movers,
@@ -676,40 +718,70 @@ private fun ArthaSutraRoot(
                         },
                         onOpenUrl = onOpenExternal,
                     )
-                    3 -> KiteSyncTab(
-                        userId = userId,
-                        kiteConnected = kiteConnected,
-                        portfolioJson = portfolioJson,
-                        isRefreshing = isRefreshing,
-                        onSyncFromKite = {
-                            scope.launch {
-                                val ok = refreshAll()
-                                snackbar.showSnackbar(if (ok) "Up to date" else "Could not refresh right now")
-                            }
-                        },
-                        onConnectKite = onOpenCustomTab,
-                        onAddHolding = { sym, qty, avg, exch, asset ->
-                            scope.launch {
-                                val r = ArthaSutraApi.saveHolding(tokenStore.accessToken, sym, qty, avg, exch, asset, "")
-                                if (r.ok) {
-                                    refreshAll()
-                                    snackbar.showSnackbar("Saved $sym")
-                                } else {
-                                    snackbar.showSnackbar("Could not save: ${r.error}")
+                    else -> when (selectedTab) {
+                        0 -> WatchlistTab(
+                            items = watchlistItems,
+                            isRefreshing = isRefreshing,
+                            onRefresh = { scope.launch { refreshAll() } },
+                            onAddStock = { sym, exch, buy, sell, note ->
+                                scope.launch {
+                                    val r = ArthaSutraApi.addWatchlist(tokenStore.accessToken, sym, exch, buy, sell, note)
+                                    if (r.ok) {
+                                        refreshAll()
+                                        snackbar.showSnackbar("Added $sym")
+                                    } else {
+                                        snackbar.showSnackbar("Could not add: ${r.error}")
+                                    }
                                 }
-                            }
-                        },
-                        onOpenUrl = onOpenExternal,
-                    )
+                            },
+                            onRemoveStock = { sym ->
+                                scope.launch {
+                                    val r = ArthaSutraApi.removeWatchlist(tokenStore.accessToken, sym)
+                                    if (r.ok) {
+                                        refreshAll()
+                                        snackbar.showSnackbar("Removed $sym")
+                                    } else {
+                                        snackbar.showSnackbar("Could not remove: ${r.error}")
+                                    }
+                                }
+                            },
+                            onOpenUrl = onOpenExternal,
+                        )
+                        else -> KiteSyncTab(
+                            userId = userId,
+                            kiteConnected = kiteConnected,
+                            portfolioJson = portfolioJson,
+                            isRefreshing = isRefreshing,
+                            onSyncFromKite = {
+                                scope.launch {
+                                    val ok = refreshAll()
+                                    snackbar.showSnackbar(if (ok) "Up to date" else "Could not refresh right now")
+                                }
+                            },
+                            onConnectKite = onOpenCustomTab,
+                            onAddHolding = { sym, qty, avg, exch, asset ->
+                                scope.launch {
+                                    val r = ArthaSutraApi.saveHolding(tokenStore.accessToken, sym, qty, avg, exch, asset, "")
+                                    if (r.ok) {
+                                        refreshAll()
+                                        snackbar.showSnackbar("Saved $sym")
+                                    } else {
+                                        snackbar.showSnackbar("Could not save: ${r.error}")
+                                    }
+                                }
+                            },
+                            onOpenUrl = onOpenExternal,
+                        )
+                    }
                 }
             }
         }
     }
 
-    if (showQuickSettings) {
+    if (showLoginThemeSheet && !isLoggedIn) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showQuickSettings = false },
+            onDismissRequest = { showLoginThemeSheet = false },
             sheetState = sheetState,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
@@ -721,46 +793,14 @@ private fun ArthaSutraRoot(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "Settings",
+                    "Appearance",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    "Appearance",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 ThemeModeSelector(
                     themeMode = themeMode,
                     onSelect = onThemeModeChange,
                 )
-                HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
-                ListItem(
-                    headlineContent = { Text("Open links in app") },
-                    supportingContent = { Text("Faster browsing inside ArthaSutra") },
-                    leadingContent = { Icon(Icons.Rounded.Language, contentDescription = null) },
-                    trailingContent = {
-                        Switch(checked = openLinksInApp, onCheckedChange = onToggleOpenLinksInApp)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-                if (isLoggedIn) {
-                    ListItem(
-                        headlineContent = { Text("Developer mode") },
-                        supportingContent = { Text("Show technical links & diagnostics in Profile") },
-                        leadingContent = { Icon(Icons.Rounded.Code, contentDescription = null) },
-                        trailingContent = {
-                            Switch(
-                                checked = developerMode,
-                                onCheckedChange = {
-                                    developerMode = it
-                                    tokenStore.developerMode = it
-                                },
-                            )
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    )
-                }
             }
         }
     }

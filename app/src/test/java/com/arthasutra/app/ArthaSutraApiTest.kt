@@ -224,4 +224,31 @@ class ArthaSutraApiTest {
         assertEquals("DELETE", delReq.method)
         assertEquals("/api/mcp/connector-link", delReq.path)
     }
+
+    @Test
+    fun historyAndShowDetailsEndpointsUseExpectedQueryParams() = runTest {
+        repeat(5) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ok":true}"""),
+            )
+        }
+
+        ArthaSutraApi.getAlertsHistory("tokH", limit = 100)
+        assertEquals("/api/alerts/history?limit=100", server.takeRequest().path)
+
+        ArthaSutraApi.listWatchlist("tokH")
+        assertEquals("/api/watchlist?includeQuotes=true&showDetails=true", server.takeRequest().path)
+
+        ArthaSutraApi.getPortfolio("tokH")
+        assertEquals("/api/portfolio?includeLivePrices=true&showDetails=true", server.takeRequest().path)
+
+        ArthaSutraApi.analyzePortfolio("tokH")
+        assertEquals("/api/portfolio/analyze?showDetails=true", server.takeRequest().path)
+
+        ArthaSutraApi.searchNotes("tokH", "div")
+        assertEquals("/api/notes?q=div&limit=50", server.takeRequest().path)
+    }
 }
