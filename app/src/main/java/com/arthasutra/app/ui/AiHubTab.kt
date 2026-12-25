@@ -14,14 +14,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -196,7 +196,13 @@ fun AiHubTab(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { activeSetupApp = aiApp },
+                        .clickable {
+                            if (isConnected) {
+                                onOpenNativeApp(aiApp.packageName, aiApp.playStoreUrl)
+                            } else {
+                                activeSetupApp = aiApp
+                            }
+                        },
                     shape = RoundedCornerShape(22.dp),
                 ) {
                     Row(
@@ -204,13 +210,10 @@ fun AiHubTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        IconBadge(
-                            when (aiApp) {
-                                AiApp.CLAUDE -> Icons.Rounded.AutoAwesome
-                                AiApp.GEMINI -> Icons.Rounded.SmartToy
-                                AiApp.CHATGPT -> Icons.Rounded.Chat
-                            },
-                            if (isConnected) colors.green else accent,
+                        AiBrandBadge(
+                            app = aiApp,
+                            size = 48.dp,
+                            showConnectedDot = isConnected,
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(
@@ -233,13 +236,15 @@ fun AiHubTab(
                                     color = colors.green,
                                     fontWeight = FontWeight.Medium,
                                 )
-                                if (lastAction.isNotBlank() && !activitySummary.contains(lastAction)) {
-                                    Text(
-                                        lastAction,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                Text(
+                                    if (lastAction.isNotBlank() && !activitySummary.contains(lastAction)) {
+                                        "$lastAction • Tap to open ${aiApp.displayName}"
+                                    } else {
+                                        "Tap to open ${aiApp.displayName}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             } else {
                                 Text(
                                     subtitle,
@@ -248,11 +253,31 @@ fun AiHubTab(
                                 )
                             }
                         }
-                        Icon(
-                            Icons.Rounded.ChevronRight,
-                            contentDescription = "Open ${aiApp.displayName} setup",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (isConnected) {
+                            IconButton(
+                                onClick = { activeSetupApp = aiApp },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "Edit or reconfigure ${aiApp.displayName}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open ${aiApp.displayName}",
+                                tint = colors.green,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "Open ${aiApp.displayName} setup",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -361,11 +386,13 @@ fun AiHubTab(
     }
 
     activeSetupApp?.let { app ->
+        val isAppConnected = statusById[app.sourceId]?.optBoolean("connected", false) == true
         AiSetupSheet(
             app = app,
             personalConnectorUrl = connectorUrl,
             fallbackMcpUrl = "${ArthaSutraApi.baseUrl()}/mcp",
             connectorPrefix = connectorPrefix,
+            isConnected = isAppConnected,
             onDismiss = { activeSetupApp = null },
             onCopyLink = onCopyText,
             onOpenUrl = onOpenInAppTab,

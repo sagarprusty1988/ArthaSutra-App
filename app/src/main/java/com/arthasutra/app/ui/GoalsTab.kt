@@ -1004,7 +1004,11 @@ private fun AgentSetupSheet(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("gemini" to "Gemini", "openai" to "OpenAI", "anthropic" to "Claude").forEach { (pid, lbl) ->
+                listOf(
+                    Triple("gemini", "Gemini", com.arthasutra.app.data.AiApp.GEMINI),
+                    Triple("openai", "OpenAI", com.arthasutra.app.data.AiApp.CHATGPT),
+                    Triple("anthropic", "Claude", com.arthasutra.app.data.AiApp.CLAUDE),
+                ).forEach { (pid, lbl, aiApp) ->
                     FilterChip(
                         selected = provider == pid,
                         onClick = {
@@ -1013,6 +1017,7 @@ private fun AgentSetupSheet(
                                 ?: hubState.models.firstOrNull { it.provider == pid }
                             if (firstRec != null) modelId = firstRec.modelId
                         },
+                        leadingIcon = { AiBrandGlyph(app = aiApp, size = 18.dp) },
                         label = { Text(lbl) },
                     )
                 }

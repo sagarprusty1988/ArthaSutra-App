@@ -41,6 +41,7 @@ fun AiSetupSheet(
     personalConnectorUrl: String,
     fallbackMcpUrl: String,
     connectorPrefix: String,
+    isConnected: Boolean = false,
     onDismiss: () -> Unit,
     onCopyLink: (label: String, url: String) -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -68,25 +69,21 @@ fun AiSetupSheet(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp),
-                )
+                AiBrandBadge(app = app, size = 44.dp, showConnectedDot = isConnected)
                 Column {
                     Text(
-                        "Connect ${app.displayName}",
+                        if (isConnected) "Reconfigure ${app.displayName}" else "Connect ${app.displayName}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        if (hasPersonal) "Personal link ready • Live tracking enabled"
+                        if (isConnected) "Connected • Update or reset your link anytime"
+                        else if (hasPersonal) "Personal link ready • Live tracking enabled"
                         else "Uses standard Google sign-in link",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (hasPersonal) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (hasPersonal || isConnected) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
