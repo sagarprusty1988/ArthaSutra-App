@@ -256,15 +256,29 @@ object ArthaSutraApi {
         )
 
     suspend fun getSimulation(token: String) =
-        request("/api/simulation", token = token)
+        request("/api/simulation?enrich=true", token = token)
+
+    suspend fun setSimulationCapital(token: String, startingCash: Double) =
+        request(
+            "/api/simulation/capital",
+            method = "POST",
+            jsonBody = JSONObject().put("startingCash", startingCash),
+            token = token,
+        )
 
     suspend fun placeSimulationTrade(
         token: String,
         symbol: String,
         side: String,
-        quantity: Double,
-        price: Double,
+        quantity: Double = 0.0,
+        price: Double = 0.0,
         exchange: String = "NSE",
+        orderMode: String = "delivery",
+        assetType: String = "EQ",
+        displayName: String = "",
+        amount: Double = 0.0,
+        schemeCode: String = "",
+        fundHouse: String = "",
         note: String = "",
     ): ApiResult {
         val payload = JSONObject()
@@ -273,12 +287,21 @@ object ArthaSutraApi {
             .put("quantity", quantity)
             .put("price", price)
             .put("exchange", exchange.trim().uppercase())
+            .put("orderMode", orderMode.trim().lowercase())
+            .put("assetType", assetType.trim().uppercase())
+            .put("displayName", displayName.trim())
+            .put("amount", amount)
+            .put("schemeCode", schemeCode.trim())
+            .put("fundHouse", fundHouse.trim())
             .put("note", note.trim())
         return request("/api/simulation/trade", method = "POST", jsonBody = payload, token = token)
     }
 
-    suspend fun resetSimulation(token: String) =
-        request("/api/simulation/reset", method = "POST", token = token)
+    suspend fun resetSimulation(token: String, startingCash: Double? = null): ApiResult {
+        val body = JSONObject()
+        if (startingCash != null && startingCash > 0.0) body.put("startingCash", startingCash)
+        return request("/api/simulation/reset", method = "POST", jsonBody = body, token = token)
+    }
 
     suspend fun notifySuggestions(token: String, suggestionId: String = "", includeSaved: Boolean = true): ApiResult {
         val payload = JSONObject()

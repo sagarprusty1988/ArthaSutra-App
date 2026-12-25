@@ -1229,32 +1229,73 @@ private fun ArthaSutraRoot(
         SimulationSheet(
             simulationJson = simulationJson,
             onDismiss = { showSimulation = false },
-            onTrade = { sym, side, qty, px, onDone ->
+            onRefresh = {
                 scope.launch {
-                    val r = ArthaSutraApi.placeSimulationTrade(tokenStore.accessToken, sym, side, qty, px)
+                    val r = ArthaSutraApi.getSimulation(tokenStore.accessToken)
                     if (r.ok) {
                         val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
                         simulationJson = simObj
                         dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                        onDone(true, "Virtual ${side.uppercase()} $qty $sym executed!")
+                    }
+                }
+            },
+            onSearchInstruments = { q, type ->
+                val res = ArthaSutraApi.searchInstruments(tokenStore.accessToken, q, type)
+                if (res.ok) toList(res.json.optJSONArray("results")) else emptyList()
+            },
+            onSetCapital = { newCap, onDone ->
+                scope.launch {
+                    val r = ArthaSutraApi.setSimulationCapital(tokenStore.accessToken, newCap)
+                    if (r.ok) {
+                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                        simulationJson = simObj
+                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                        onDone(true, r.json.optString("message").ifBlank { "Capital updated!" })
+                    } else {
+                        onDone(false, r.error.ifBlank { "Could not update capital" })
+                    }
+                }
+            },
+            onTrade = { req, onDone ->
+                scope.launch {
+                    val r = ArthaSutraApi.placeSimulationTrade(
+                        token = tokenStore.accessToken,
+                        symbol = req.symbol,
+                        side = req.side,
+                        quantity = req.quantity,
+                        price = req.price,
+                        exchange = req.exchange,
+                        orderMode = req.orderMode,
+                        assetType = req.assetType,
+                        displayName = req.displayName,
+                        amount = req.amount,
+                        schemeCode = req.schemeCode,
+                        fundHouse = req.fundHouse,
+                    )
+                    if (r.ok) {
+                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                        simulationJson = simObj
+                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                        onDone(true, "Virtual ${req.side.uppercase()} (${req.orderMode}) ${req.displayName} executed!")
                     } else {
                         onDone(false, r.error.ifBlank { "Trade failed" })
                     }
                 }
             },
-            onReset = { onDone ->
+            onReset = { newCap, onDone ->
                 scope.launch {
-                    val r = ArthaSutraApi.resetSimulation(tokenStore.accessToken)
+                    val r = ArthaSutraApi.resetSimulation(tokenStore.accessToken, newCap)
                     if (r.ok) {
                         val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
                         simulationJson = simObj
                         dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                        onDone(true, r.json.optString("message").ifBlank { "Reset to ₹10,00,000!" })
+                        onDone(true, r.json.optString("message").ifBlank { "Playground reset!" })
                     } else {
                         onDone(false, r.error.ifBlank { "Reset failed" })
                     }
                 }
             },
+            onOpenUrl = onOpenExternal,
         )
     }
 }
