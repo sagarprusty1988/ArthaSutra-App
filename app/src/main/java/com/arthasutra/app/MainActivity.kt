@@ -558,12 +558,13 @@ private fun ArthaSutraRoot(
                                 text = when (activeOverlay) {
                                     "profile" -> "Profile & Settings"
                                     "notifications" -> "Notifications & History"
+                                    "portfolio" -> "Portfolio (Zerodha)"
                                     else -> when (pagerState.currentPage) {
                                         0 -> "Goals & Agents"
                                         1 -> "Today's Market"
-                                        2 -> "Talk to AI"
+                                        2 -> "Playground"
                                         3 -> "Watchlist"
-                                        else -> "Portfolio"
+                                        else -> "Talk to AI"
                                     }
                                 },
                                 fontWeight = FontWeight.SemiBold,
@@ -574,26 +575,16 @@ private fun ArthaSutraRoot(
                                 IconButton(onClick = { activeOverlay = null }) {
                                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                                 }
-                            } else {
-                                IconButton(
-                                    onClick = {
-                                        showSimulation = true
-                                        scope.launch {
-                                            val r = ArthaSutraApi.getSimulation(tokenStore.accessToken)
-                                            if (r.ok) {
-                                                val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
-                                                simulationJson = simObj
-                                                dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Rounded.SportsEsports, contentDescription = "Paper-trade simulator")
-                                }
                             }
                         },
                         actions = {
                             if (activeOverlay == null) {
+                                IconButton(onClick = { activeOverlay = "portfolio" }) {
+                                    Icon(
+                                        Icons.Rounded.AccountBalanceWallet,
+                                        contentDescription = "Zerodha Portfolio",
+                                    )
+                                }
                                 IconButton(onClick = { activeOverlay = "notifications" }) {
                                     BadgedBox(
                                         badge = {
@@ -681,8 +672,8 @@ private fun ArthaSutraRoot(
                     NavigationBarItem(
                         selected = pagerState.currentPage == 2,
                         onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Talk to AI") },
-                        label = { Text("AI", maxLines = 1) },
+                        icon = { Icon(Icons.Rounded.SportsEsports, contentDescription = "Playground") },
+                        label = { Text("Play", maxLines = 1) },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 3,
@@ -693,8 +684,8 @@ private fun ArthaSutraRoot(
                     NavigationBarItem(
                         selected = pagerState.currentPage == 4,
                         onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
-                        icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = "Portfolio") },
-                        label = { Text("Portfolio", maxLines = 1) },
+                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Talk to AI") },
+                        label = { Text("AI", maxLines = 1) },
                     )
                 }
             }
@@ -741,6 +732,31 @@ private fun ArthaSutraRoot(
                 )
             } else {
                 when (activeOverlay) {
+                    "portfolio" -> KiteSyncTab(
+                        userId = userId,
+                        kiteConnected = kiteConnected,
+                        portfolioJson = portfolioJson,
+                        isRefreshing = isRefreshing,
+                        onSyncFromKite = {
+                            scope.launch {
+                                val ok = refreshAll()
+                                snackbar.showSnackbar(if (ok) "Up to date" else "Could not refresh right now")
+                            }
+                        },
+                        onConnectKite = onOpenCustomTab,
+                        onAddHolding = { sym, qty, avg, exch, asset ->
+                            scope.launch {
+                                val r = ArthaSutraApi.saveHolding(tokenStore.accessToken, sym, qty, avg, exch, asset, "")
+                                if (r.ok) {
+                                    refreshAll()
+                                    snackbar.showSnackbar("Saved $sym")
+                                } else {
+                                    snackbar.showSnackbar("Could not save: ${r.error}")
+                                }
+                            }
+                        },
+                        onOpenUrl = onOpenExternal,
+                    )
                     "profile" -> ProfileTab(
                         userId = userId,
                         connectorUrl = connectorUrl,
@@ -1047,7 +1063,117 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenCustomTab,
                             )
-                            2 -> AiHubTab(
+                            2 -> PlaygroundTab(
+                                simulationJson = simulationJson,
+                                isRefreshing = isRefreshing,
+                                onRefresh = {
+                                    scope.launch {
+                                        val r = ArthaSutraApi.getSimulation(tokenStore.accessToken)
+                                        if (r.ok) {
+                                            val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                                            simulationJson = simObj
+                                            dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                                        }
+                                    }
+                                },
+                                onSearchInstruments = { q, type ->
+                                    val r = ArthaSutraApi.searchInstruments(tokenStore.accessToken, q, type)
+                                    if (r.ok) toList(r.json.optJSONArray("results")) else emptyList()
+                                },
+                                onSetCapital = { newCap, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.setSimulationCapital(tokenStore.accessToken, newCap)
+                                        if (r.ok) {
+                                            val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                                            simulationJson = simObj
+                                            dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                                            onDone(true, r.json.optString("message").ifBlank { "Capital updated!" })
+                                        } else {
+                                            onDone(false, r.error.ifBlank { "Could not update capital" })
+                                        }
+                                    }
+                                },
+                                onTrade = { req, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.placeSimulationTrade(
+                                            token = tokenStore.accessToken,
+                                            symbol = req.symbol,
+                                            side = req.side,
+                                            quantity = req.quantity,
+                                            price = req.price,
+                                            exchange = req.exchange,
+                                            orderMode = req.orderMode,
+                                            assetType = req.assetType,
+                                            displayName = req.displayName,
+                                            amount = req.amount,
+                                            schemeCode = req.schemeCode,
+                                            fundHouse = req.fundHouse,
+                                        )
+                                        if (r.ok) {
+                                            val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                                            simulationJson = simObj
+                                            dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                                            onDone(true, "Updated ${req.displayName} (${req.orderMode})!")
+                                        } else {
+                                            onDone(false, r.error.ifBlank { "Trade failed" })
+                                        }
+                                    }
+                                },
+                                onReset = { newCap, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.resetSimulation(tokenStore.accessToken, newCap)
+                                        if (r.ok) {
+                                            val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                                            simulationJson = simObj
+                                            dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                                            onDone(true, r.json.optString("message").ifBlank { "Playground reset!" })
+                                        } else {
+                                            onDone(false, r.error.ifBlank { "Reset failed" })
+                                        }
+                                    }
+                                },
+                                onAskAgent = { summaryPrompt ->
+                                    scope.launch {
+                                        val r = AgentRepository.sendMessage(tokenStore.accessToken, "goal_planner", summaryPrompt)
+                                        snackbar.showSnackbar(if (r.ok) "Sent Playground to Goal Planner — check Goals > Live Agents!" else r.error)
+                                        if (r.ok) pagerState.animateScrollToPage(0)
+                                    }
+                                },
+                                onOpenUrl = onOpenExternal,
+                            )
+                            3 -> WatchlistTab(
+                                items = watchlistItems,
+                                isRefreshing = isRefreshing,
+                                onRefresh = { scope.launch { refreshAll() } },
+                                onAddStock = { sym, exch, buy, sell, note, prio ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.addWatchlist(tokenStore.accessToken, sym, exch, buy, sell, note, priority = prio)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar("Added $sym")
+                                        } else {
+                                            snackbar.showSnackbar("Could not add: ${r.error}")
+                                        }
+                                    }
+                                },
+                                onRemoveStock = { sym ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.removeWatchlist(tokenStore.accessToken, sym)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar("Removed $sym")
+                                        } else {
+                                            snackbar.showSnackbar("Could not remove: ${r.error}")
+                                        }
+                                    }
+                                },
+                                onSearchInstruments = { q, type ->
+                                    val r = ArthaSutraApi.searchInstruments(tokenStore.accessToken, q, type)
+                                    if (r.ok) toList(r.json.optJSONArray("results")) else emptyList()
+                                },
+                                onOpenUrl = onOpenExternal,
+                            )
+                            else -> AiHubTab(
                                 aiStatusJson = aiStatusJson,
                                 connectorUrl = connectorUrl,
                                 connectorPrefix = connectorPrefix,
@@ -1134,63 +1260,6 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                             )
-                            3 -> WatchlistTab(
-                                items = watchlistItems,
-                                isRefreshing = isRefreshing,
-                                onRefresh = { scope.launch { refreshAll() } },
-                                onAddStock = { sym, exch, buy, sell, note, prio ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.addWatchlist(tokenStore.accessToken, sym, exch, buy, sell, note, priority = prio)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("Added $sym")
-                                        } else {
-                                            snackbar.showSnackbar("Could not add: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onRemoveStock = { sym ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.removeWatchlist(tokenStore.accessToken, sym)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("Removed $sym")
-                                        } else {
-                                            snackbar.showSnackbar("Could not remove: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onSearchInstruments = { q, type ->
-                                    val r = ArthaSutraApi.searchInstruments(tokenStore.accessToken, q, type)
-                                    if (r.ok) toList(r.json.optJSONArray("results")) else emptyList()
-                                },
-                                onOpenUrl = onOpenExternal,
-                            )
-                            else -> KiteSyncTab(
-                                userId = userId,
-                                kiteConnected = kiteConnected,
-                                portfolioJson = portfolioJson,
-                                isRefreshing = isRefreshing,
-                                onSyncFromKite = {
-                                    scope.launch {
-                                        val ok = refreshAll()
-                                        snackbar.showSnackbar(if (ok) "Up to date" else "Could not refresh right now")
-                                    }
-                                },
-                                onConnectKite = onOpenCustomTab,
-                                onAddHolding = { sym, qty, avg, exch, asset ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.saveHolding(tokenStore.accessToken, sym, qty, avg, exch, asset, "")
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("Saved $sym")
-                                        } else {
-                                            snackbar.showSnackbar("Could not save: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onOpenUrl = onOpenExternal,
-                            )
                         }
                     }
                 }
@@ -1223,79 +1292,5 @@ private fun ArthaSutraRoot(
                 )
             }
         }
-    }
-
-    if (showSimulation && isLoggedIn) {
-        SimulationSheet(
-            simulationJson = simulationJson,
-            onDismiss = { showSimulation = false },
-            onRefresh = {
-                scope.launch {
-                    val r = ArthaSutraApi.getSimulation(tokenStore.accessToken)
-                    if (r.ok) {
-                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
-                        simulationJson = simObj
-                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                    }
-                }
-            },
-            onSearchInstruments = { q, type ->
-                val res = ArthaSutraApi.searchInstruments(tokenStore.accessToken, q, type)
-                if (res.ok) toList(res.json.optJSONArray("results")) else emptyList()
-            },
-            onSetCapital = { newCap, onDone ->
-                scope.launch {
-                    val r = ArthaSutraApi.setSimulationCapital(tokenStore.accessToken, newCap)
-                    if (r.ok) {
-                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
-                        simulationJson = simObj
-                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                        onDone(true, r.json.optString("message").ifBlank { "Capital updated!" })
-                    } else {
-                        onDone(false, r.error.ifBlank { "Could not update capital" })
-                    }
-                }
-            },
-            onTrade = { req, onDone ->
-                scope.launch {
-                    val r = ArthaSutraApi.placeSimulationTrade(
-                        token = tokenStore.accessToken,
-                        symbol = req.symbol,
-                        side = req.side,
-                        quantity = req.quantity,
-                        price = req.price,
-                        exchange = req.exchange,
-                        orderMode = req.orderMode,
-                        assetType = req.assetType,
-                        displayName = req.displayName,
-                        amount = req.amount,
-                        schemeCode = req.schemeCode,
-                        fundHouse = req.fundHouse,
-                    )
-                    if (r.ok) {
-                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
-                        simulationJson = simObj
-                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                        onDone(true, "Virtual ${req.side.uppercase()} (${req.orderMode}) ${req.displayName} executed!")
-                    } else {
-                        onDone(false, r.error.ifBlank { "Trade failed" })
-                    }
-                }
-            },
-            onReset = { newCap, onDone ->
-                scope.launch {
-                    val r = ArthaSutraApi.resetSimulation(tokenStore.accessToken, newCap)
-                    if (r.ok) {
-                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
-                        simulationJson = simObj
-                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                        onDone(true, r.json.optString("message").ifBlank { "Playground reset!" })
-                    } else {
-                        onDone(false, r.error.ifBlank { "Reset failed" })
-                    }
-                }
-            },
-            onOpenUrl = onOpenExternal,
-        )
     }
 }
