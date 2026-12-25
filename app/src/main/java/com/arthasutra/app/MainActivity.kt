@@ -832,11 +832,20 @@ private fun ArthaSutraRoot(
                                         val r = AgentRepository.saveConfig(tokenStore.accessToken, payload)
                                         if (r.ok) {
                                             refreshAll()
-                                            snackbar.showSnackbar(r.message)
-                                            onDone(true)
+                                            onDone(true, r.message)
                                         } else {
-                                            snackbar.showSnackbar(r.error)
-                                            onDone(false)
+                                            onDone(false, r.error)
+                                        }
+                                    }
+                                },
+                                onRecheckAgentKey = { onDone ->
+                                    scope.launch {
+                                        val r = AgentRepository.recheckKey(tokenStore.accessToken)
+                                        refreshAll()
+                                        if (r.ok) {
+                                            onDone(true, r.message)
+                                        } else {
+                                            onDone(false, r.error)
                                         }
                                     }
                                 },

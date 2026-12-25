@@ -229,6 +229,9 @@ object ArthaSutraApi {
     suspend fun saveAgentConfig(token: String, payload: JSONObject) =
         request("/api/agent/config", method = "POST", jsonBody = payload, token = token)
 
+    suspend fun recheckAgentKey(token: String) =
+        request("/api/agent/recheck", method = "POST", token = token)
+
     suspend fun deleteAgentKey(token: String) =
         request("/api/agent/config/key", method = "DELETE", token = token)
 

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -58,6 +59,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -79,6 +81,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -142,7 +145,8 @@ fun GoalsTab(
     onAddGoal: (JSONObject) -> Unit,
     onDeleteGoal: (String) -> Unit,
     onSuggestionFeedback: (sugId: String, status: String) -> Unit,
-    onSaveAgentConfig: (JSONObject, onDone: (Boolean) -> Unit) -> Unit,
+    onSaveAgentConfig: (JSONObject, onDone: (ok: Boolean, message: String) -> Unit) -> Unit,
+    onRecheckAgentKey: (onDone: (ok: Boolean, message: String) -> Unit) -> Unit = { cb -> cb(false, "Recheck unavailable") },
     onDeleteAgentKey: () -> Unit,
     onToggleAllAgents: (enabled: Boolean) -> Unit,
     onToggleSingleAgent: (agentId: String, paused: Boolean) -> Unit,
@@ -244,16 +248,17 @@ fun GoalsTab(
                                 Text(
                                     text = when {
                                         isRunningAgent -> "Researching now..."
-                                        hubState.anyAgentWorking -> "${hubState.activeAgentCount} Agents Working"
+                                        hubState.anyAgentWorking -> "${hubState.activeAgentCount} Live Agents Working"
                                         hubState.hasKey -> "Agents Paused"
-                                        else -> "Set up your AI Team"
+                                        else -> "Set up Live Agents"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
                                     text = if (hubState.hasKey) {
-                                        "${hubState.provider.replaceFirstChar { it.uppercase() }} • ${hubState.runsToday}/${hubState.maxRunsPerDay} runs today"
+                                        val verifiedTxt = if (hubState.lastStatus in listOf("verified", "ok")) "Verified • " else ""
+                                        "$verifiedTxt${hubState.provider.replaceFirstChar { it.uppercase() }} • ${hubState.runsToday}/${hubState.maxRunsPerDay} runs"
                                     } else {
                                         "Private • Free-tier key link inside"
                                     },
@@ -313,7 +318,7 @@ fun GoalsTab(
                 val segments = listOf(
                     "goals" to "Goals (${hubState.goals.size})",
                     "ideas" to if (newCount > 0) "Ideas ($newCount)" else "Ideas",
-                    "team" to "AI Team",
+                    "agents" to "Live Agents",
                 )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     segments.forEachIndexed { idx, (key, label) ->
@@ -545,7 +550,8 @@ fun GoalsTab(
         AgentSetupSheet(
             hubState = hubState,
             onDismiss = { showAgentSetup = false },
-            onSave = { payload -> onSaveAgentConfig(payload) { ok -> if (ok) showAgentSetup = false } },
+            onSave = onSaveAgentConfig,
+            onRecheck = onRecheckAgentKey,
             onDeleteKey = { onDeleteAgentKey(); showAgentSetup = false },
             onOpenUrl = onOpenUrl,
         )
@@ -907,7 +913,8 @@ private fun AddGoalDialog(
 private fun AgentSetupSheet(
     hubState: AgentHubState,
     onDismiss: () -> Unit,
-    onSave: (JSONObject) -> Unit,
+    onSave: (JSONObject, onDone: (ok: Boolean, message: String) -> Unit) -> Unit,
+    onRecheck: (onDone: (ok: Boolean, message: String) -> Unit) -> Unit,
     onDeleteKey: () -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
@@ -915,24 +922,127 @@ private fun AgentSetupSheet(
     var provider by remember { mutableStateOf(hubState.provider.ifBlank { "gemini" }) }
     var modelId by remember { mutableStateOf(hubState.modelId.ifBlank { "gemini-3.1-flash-lite" }) }
     var schedule by remember { mutableStateOf(hubState.schedule.ifBlank { "always_on" }) }
-    var apiKey by remember { mutableStateOf("") }
+
+    // Separate draft API key per provider so switching Gemini <-> OpenAI <-> Claude never leaks another provider's key
+    val draftKeys = remember { mutableStateMapOf<String, String>() }
+    val currentDraftKey = draftKeys[provider].orEmpty()
     var showKey by remember { mutableStateOf(false) }
 
+    var isBusy by remember { mutableStateOf(false) }
+    var busyLabel by remember { mutableStateOf("") }
+    var inlineError by remember { mutableStateOf("") }
+    var inlineSuccess by remember { mutableStateOf("") }
+    var setupCompleted by remember(hubState.hasKey, hubState.provider) {
+        mutableStateOf(hubState.hasKey && hubState.lastStatus in listOf("verified", "ok"))
+    }
+
+    val isCurrentSavedProvider = hubState.hasKey && provider.equals(hubState.provider, ignoreCase = true)
     val providerModels = hubState.models.filter { it.provider == provider }
     val (keyLinkLabel, keyLinkUrl) = apiKeyUrlFor(provider)
+    val providerLabel = when (provider) {
+        "openai" -> "OpenAI"
+        "anthropic" -> "Claude"
+        else -> "Gemini"
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    ModalBottomSheet(onDismissRequest = { if (!isBusy) onDismiss() }, sheetState = sheetState, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Configure Your AI Team", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Configure Live Agents", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
-                "Strictly private to your account. Encrypted on the server — you can pause or delete it anytime.",
+                "Strictly private to your account. Encrypted on the server — you can recheck, pause, or delete it anytime.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            // Saved & Verified Status Banner (with Recheck button!)
+            if (isCurrentSavedProvider && (setupCompleted || inlineSuccess.isNotBlank())) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.green.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.green, modifier = Modifier.size(20.dp))
+                            Column {
+                                Text(
+                                    "Setup Completed & Verified",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.green,
+                                )
+                                Text(
+                                    inlineSuccess.ifBlank { "$providerLabel key bound (${hubState.apiKeyPrefix})" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                inlineError = ""
+                                inlineSuccess = ""
+                                isBusy = true
+                                busyLabel = "Rechecking $providerLabel..."
+                                onRecheck { ok, msg ->
+                                    isBusy = false
+                                    busyLabel = ""
+                                    if (ok) {
+                                        setupCompleted = true
+                                        inlineSuccess = msg
+                                        inlineError = ""
+                                    } else {
+                                        setupCompleted = false
+                                        inlineError = msg
+                                        inlineSuccess = ""
+                                    }
+                                }
+                            },
+                            enabled = !isBusy,
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Recheck")
+                        }
+                    }
+                }
+            } else if (inlineSuccess.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.green.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.green, modifier = Modifier.size(18.dp))
+                        Text(inlineSuccess, style = MaterialTheme.typography.bodySmall, color = colors.green, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            // Inline Error Banner (RIGHT INSIDE the popup, never hidden behind it!)
+            if (inlineError.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.red.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        inlineError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.red,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
@@ -942,11 +1052,17 @@ private fun AgentSetupSheet(
                 ).forEach { (pid, lbl, aiApp) ->
                     FilterChip(
                         selected = provider == pid,
+                        enabled = !isBusy,
                         onClick = {
-                            provider = pid
-                            val firstRec = hubState.models.firstOrNull { it.provider == pid && it.recommended }
-                                ?: hubState.models.firstOrNull { it.provider == pid }
-                            if (firstRec != null) modelId = firstRec.modelId
+                            if (provider != pid) {
+                                provider = pid
+                                inlineError = ""
+                                inlineSuccess = ""
+                                showKey = false
+                                val firstRec = hubState.models.firstOrNull { it.provider == pid && it.recommended }
+                                    ?: hubState.models.firstOrNull { it.provider == pid }
+                                if (firstRec != null) modelId = firstRec.modelId
+                            }
                         },
                         leadingIcon = { AiBrandGlyph(app = aiApp, size = 18.dp) },
                         label = { Text(lbl) },
@@ -968,7 +1084,7 @@ private fun AgentSetupSheet(
             providerModels.forEach { m ->
                 val selected = modelId == m.modelId
                 Surface(
-                    onClick = { modelId = m.modelId },
+                    onClick = { if (!isBusy) modelId = m.modelId },
                     shape = RoundedCornerShape(16.dp),
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth(),
@@ -984,16 +1100,33 @@ private fun AgentSetupSheet(
             }
 
             OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
-                label = { Text(if (hubState.hasKey) "Replace API Key (saved: ${hubState.apiKeyPrefix})" else "Paste API Key") },
+                value = currentDraftKey,
+                onValueChange = {
+                    draftKeys[provider] = it
+                    inlineError = ""
+                },
+                label = {
+                    Text(
+                        if (isCurrentSavedProvider) "Replace $providerLabel Key (saved: ${hubState.apiKeyPrefix})"
+                        else "Paste $providerLabel API Key",
+                    )
+                },
+                placeholder = { Text("Paste your $providerLabel key here") },
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
-                    IconButton(onClick = { showKey = !showKey }) {
-                        Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (currentDraftKey.isNotEmpty()) {
+                            IconButton(onClick = { draftKeys[provider] = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear key")
+                            }
+                        }
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                        }
                     }
                 },
                 singleLine = true,
+                enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
             )
@@ -1007,29 +1140,86 @@ private fun AgentSetupSheet(
                     "weekly" to "Weekly",
                     "manual_only" to "Manual Only",
                 ).forEach { (k, lbl) ->
-                    FilterChip(selected = schedule == k, onClick = { schedule = k }, label = { Text(lbl) })
+                    FilterChip(selected = schedule == k, enabled = !isBusy, onClick = { schedule = k }, label = { Text(lbl) })
                 }
             }
 
+            val canSubmit = !isBusy && (currentDraftKey.isNotBlank() || isCurrentSavedProvider)
             Button(
                 onClick = {
+                    inlineError = ""
+                    inlineSuccess = ""
+                    isBusy = true
+                    busyLabel = if (currentDraftKey.isNotBlank()) "Verifying $providerLabel key..." else "Saving settings..."
                     val payload = JSONObject()
                         .put("provider", provider)
                         .put("modelId", modelId)
                         .put("schedule", schedule)
                         .put("enabled", true)
                         .put("maxRunsPerDay", if (schedule == "always_on") 4 else 2)
-                    if (apiKey.isNotBlank()) payload.put("apiKey", apiKey.trim())
-                    onSave(payload)
+                    if (currentDraftKey.isNotBlank()) payload.put("apiKey", currentDraftKey.trim())
+                    onSave(payload) { ok, msg ->
+                        isBusy = false
+                        busyLabel = ""
+                        if (ok) {
+                            draftKeys[provider] = ""
+                            setupCompleted = true
+                            inlineSuccess = msg
+                            inlineError = ""
+                        } else {
+                            inlineError = msg
+                            inlineSuccess = ""
+                        }
+                    }
                 },
-                enabled = hubState.hasKey || apiKey.isNotBlank(),
+                enabled = canSubmit,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp),
             ) {
-                Text(if (apiKey.isNotBlank()) "Test & Save Key" else "Save Settings", fontWeight = FontWeight.SemiBold)
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(busyLabel.ifBlank { "Working..." }, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Text(
+                        if (currentDraftKey.isNotBlank()) "Test & Save $providerLabel Key" else "Save Settings",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
 
-            if (hubState.hasKey) {
+            if (isCurrentSavedProvider && !isBusy) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(
+                        onClick = {
+                            inlineError = ""
+                            inlineSuccess = ""
+                            isBusy = true
+                            busyLabel = "Rechecking $providerLabel..."
+                            onRecheck { ok, msg ->
+                                isBusy = false
+                                busyLabel = ""
+                                if (ok) {
+                                    setupCompleted = true
+                                    inlineSuccess = msg
+                                } else {
+                                    setupCompleted = false
+                                    inlineError = msg
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Recheck Key")
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("Done")
+                    }
+                }
+            }
+
+            if (hubState.hasKey && !isBusy) {
                 TextButton(onClick = onDeleteKey, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text("Remove Saved API Key & Stop Agents", color = colors.red)
                 }

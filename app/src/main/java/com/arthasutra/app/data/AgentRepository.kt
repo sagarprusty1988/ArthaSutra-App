@@ -51,8 +51,22 @@ object AgentRepository {
 
     suspend fun saveConfig(token: String, payload: JSONObject): RepoResult<Unit> {
         val r = ArthaSutraApi.saveAgentConfig(token, payload)
-        return if (r.ok) RepoResult(true, Unit, message = "AI team saved & active!")
-        else RepoResult(false, error = r.error.ifBlank { "Could not verify API key" })
+        return if (r.ok) {
+            val verified = r.json.optBoolean("verified", true)
+            val msg = if (verified) "Setup completed & API key verified!" else "Settings saved!"
+            RepoResult(true, Unit, message = msg)
+        } else {
+            RepoResult(false, error = r.error.ifBlank { "Could not verify API key" })
+        }
+    }
+
+    suspend fun recheckKey(token: String): RepoResult<Unit> {
+        val r = ArthaSutraApi.recheckAgentKey(token)
+        return if (r.ok) {
+            RepoResult(true, Unit, message = r.json.optString("message").ifBlank { "Connection verified & active!" })
+        } else {
+            RepoResult(false, error = r.error.ifBlank { "Could not verify saved API key" })
+        }
     }
 
     suspend fun deleteKey(token: String): RepoResult<Unit> {
