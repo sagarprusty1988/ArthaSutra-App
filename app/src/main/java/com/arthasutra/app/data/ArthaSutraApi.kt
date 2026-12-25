@@ -186,8 +186,22 @@ object ArthaSutraApi {
         return request("/api/alerts/read", method = "POST", jsonBody = payload, token = token)
     }
 
-    suspend fun getAiStatus(token: String) =
-        request("/api/ai/status", token = token)
+    suspend fun getAiStatus(token: String, source: String = ""): ApiResult {
+        val qs = if (source.isNotBlank()) "?source=${URLEncoder.encode(source.trim().lowercase(), "UTF-8")}" else ""
+        return request("/api/ai/status$qs", token = token)
+    }
+
+    suspend fun deleteAlert(token: String, alertId: String) =
+        request("/api/alerts/${URLEncoder.encode(alertId, "UTF-8")}", method = "DELETE", token = token)
+
+    suspend fun clearAllAlerts(token: String) =
+        request("/api/alerts", method = "DELETE", token = token)
+
+    suspend fun searchInstruments(token: String, query: String, type: String = "all") =
+        request("/api/search?q=${URLEncoder.encode(query.trim(), "UTF-8")}&type=${URLEncoder.encode(type, "UTF-8")}&limit=10", token = token)
+
+    suspend fun getMarketToday(token: String) =
+        request("/api/market/today", token = token)
 
     suspend fun getGoals(token: String) =
         request("/api/goals", token = token)
@@ -241,11 +255,13 @@ object ArthaSutraApi {
         targetBuy: Double?,
         targetSell: Double?,
         note: String,
+        priority: String = "normal",
     ): ApiResult {
         val payload = JSONObject()
             .put("symbol", symbol.trim().uppercase())
             .put("exchange", exchange)
             .put("note", note.trim())
+            .put("priority", priority)
             .put("confirm", true)
         if (targetBuy != null) payload.put("targetBuy", targetBuy)
         if (targetSell != null) payload.put("targetSell", targetSell)
@@ -284,11 +300,18 @@ object ArthaSutraApi {
     suspend fun searchNotes(token: String, query: String = "") =
         request("/api/notes?q=${URLEncoder.encode(query, "UTF-8")}&limit=50", token = token)
 
-    suspend fun saveNote(token: String, symbol: String, title: String, content: String): ApiResult {
+    suspend fun saveNote(
+        token: String,
+        symbol: String,
+        title: String,
+        content: String,
+        priority: String = "normal",
+    ): ApiResult {
         val payload = JSONObject()
             .put("symbol", symbol.ifBlank { "GENERAL" }.uppercase())
             .put("title", title.trim())
             .put("content", content.trim())
+            .put("priority", priority)
             .put("confirm", true)
         return request("/api/notes", method = "POST", jsonBody = payload, token = token)
     }

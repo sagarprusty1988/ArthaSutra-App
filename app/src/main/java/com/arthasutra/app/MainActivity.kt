@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
@@ -85,6 +86,7 @@ import com.arthasutra.app.ui.GoalsTab
 import com.arthasutra.app.ui.HistoryTab
 import com.arthasutra.app.ui.KiteSyncTab
 import com.arthasutra.app.ui.LoginScreen
+import com.arthasutra.app.ui.MarketTab
 import com.arthasutra.app.ui.ProfileTab
 import com.arthasutra.app.ui.ThemeModeSelector
 import com.arthasutra.app.ui.WatchlistTab
@@ -256,7 +258,7 @@ private fun ArthaSutraRoot(
     var isLoading by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var loginStatus by remember { mutableStateOf("") }
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
     var activeOverlay by remember { mutableStateOf<String?>(null) } // "profile" | "notifications" | null
     var userId by remember { mutableStateOf(tokenStore.userId) }
     var developerMode by remember { mutableStateOf(tokenStore.developerMode) }
@@ -269,6 +271,8 @@ private fun ArthaSutraRoot(
 
     var alertsStatus by remember { mutableStateOf(JSONObject()) }
     var aiStatusJson by remember { mutableStateOf(JSONObject()) }
+    var refreshingAiSource by remember { mutableStateOf("") }
+    var marketTodayJson by remember { mutableStateOf(JSONObject()) }
     var memoryJson by remember { mutableStateOf(JSONObject()) }
     var watchlistItems by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var portfolioJson by remember { mutableStateOf(JSONObject()) }
@@ -361,12 +365,15 @@ private fun ArthaSutraRoot(
             val anRes = ArthaSutraApi.analyzePortfolio(tok)
             if (anRes.ok) movers = toList(anRes.json.optJSONArray("movers"))
 
+            val mktRes = ArthaSutraApi.getMarketToday(tok)
+            if (mktRes.ok) marketTodayJson = mktRes.json
+
             val hubRes = AgentRepository.fetchHubState(tok, previous = agentHubState)
             if (hubRes.ok && hubRes.data != null) {
                 agentHubState = hubRes.data
             }
 
-            stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok || hubRes.ok
+            stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok || hubRes.ok || mktRes.ok
         } finally {
             isRefreshing = false
         }
@@ -457,8 +464,9 @@ private fun ArthaSutraRoot(
                                     "notifications" -> "Notifications & History"
                                     else -> when (pagerState.currentPage) {
                                         0 -> "Goals & Agents"
-                                        1 -> "Talk to AI"
-                                        2 -> "Watchlist"
+                                        1 -> "Today's Market"
+                                        2 -> "Talk to AI"
+                                        3 -> "Watchlist"
                                         else -> "Portfolio"
                                     }
                                 },
@@ -550,25 +558,31 @@ private fun ArthaSutraRoot(
                                 Icon(Icons.Rounded.Flag, contentDescription = "Goals")
                             }
                         },
-                        label = { Text("Goals") },
+                        label = { Text("Goals", maxLines = 1) },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 1,
                         onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Talk to AI") },
-                        label = { Text("Talk to AI") },
+                        icon = { Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = "Market") },
+                        label = { Text("Market", maxLines = 1) },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 2,
                         onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
-                        label = { Text("Watchlist") },
+                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Talk to AI") },
+                        label = { Text("AI", maxLines = 1) },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 3,
                         onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
+                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
+                        label = { Text("Watch", maxLines = 1) },
+                    )
+                    NavigationBarItem(
+                        selected = pagerState.currentPage == 4,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
                         icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = "Portfolio") },
-                        label = { Text("Portfolio") },
+                        label = { Text("Portfolio", maxLines = 1) },
                     )
                 }
             }
@@ -663,41 +677,12 @@ private fun ArthaSutraRoot(
                                 val r = ArthaSutraApi.sendAlert(
                                     token = tokenStore.accessToken,
                                     subject = "ArthaSutra Test Alert",
-                                    body = "Delivered to your ArthaSutra App inbox and configured channels.",
-                                    channels = listOf("app", "gmail", "whatsapp"),
+                                    body = "Delivered directly to your ArthaSutra App Inbox.",
+                                    channels = listOf("app"),
                                 )
                                 if (r.ok) {
-                                    var waLink = ""
-                                    val arr = r.json.optJSONArray("results")
-                                    if (arr != null) {
-                                        for (i in 0 until arr.length()) {
-                                            val item = arr.optJSONObject(i) ?: continue
-                                            val fb = item.optString("fallbackUrl")
-                                            if (item.optString("channel") == "whatsapp" && fb.startsWith("https://wa.me/")) {
-                                                waLink = fb
-                                                break
-                                            }
-                                        }
-                                    }
                                     refreshAll()
-                                    val friendly = when (r.json.optString("overallStatus")) {
-                                        "sent" -> "Test alert delivered!"
-                                        "partial" -> "Sent to App Inbox • Check WhatsApp/Email"
-                                        "fallback_ready" -> "Alert ready to tap & send"
-                                        else -> "Test alert queued"
-                                    }
-                                    if (waLink.isNotBlank()) {
-                                        val choice = snackbar.showSnackbar(
-                                            message = friendly,
-                                            actionLabel = "Open",
-                                            duration = SnackbarDuration.Long,
-                                        )
-                                        if (choice == SnackbarResult.ActionPerformed) {
-                                            onOpenExternal(waLink)
-                                        }
-                                    } else {
-                                        snackbar.showSnackbar(friendly)
-                                    }
+                                    snackbar.showSnackbar("Test alert delivered to your App Inbox!")
                                 } else {
                                     snackbar.showSnackbar("Alert failed: ${r.error}")
                                 }
@@ -754,6 +739,8 @@ private fun ArthaSutraRoot(
                             aiStatusJson = JSONObject()
                             unreadAlertCount = 0
                             agentHubState = AgentHubState()
+                            marketTodayJson = JSONObject()
+                            refreshingAiSource = ""
                             isRunningAgent = false
                             isNotifyingResearch = false
                         },
@@ -772,6 +759,29 @@ private fun ArthaSutraRoot(
                                     unreadAlertCount = 0
                                     refreshAll()
                                     snackbar.showSnackbar("All marked read")
+                                }
+                            }
+                        },
+                        onDeleteAlert = { alertId ->
+                            scope.launch {
+                                val r = ArthaSutraApi.deleteAlert(tokenStore.accessToken, alertId)
+                                if (r.ok) {
+                                    refreshAll()
+                                    snackbar.showSnackbar("Notification removed")
+                                } else {
+                                    snackbar.showSnackbar("Could not remove: ${r.error}")
+                                }
+                            }
+                        },
+                        onClearAllAlerts = {
+                            scope.launch {
+                                val r = ArthaSutraApi.clearAllAlerts(tokenStore.accessToken)
+                                if (r.ok) {
+                                    alertHistory = emptyList()
+                                    unreadAlertCount = 0
+                                    snackbar.showSnackbar("All notifications cleared")
+                                } else {
+                                    snackbar.showSnackbar("Could not clear: ${r.error}")
                                 }
                             }
                         },
@@ -884,7 +894,18 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenExternal,
                             )
-                            1 -> AiHubTab(
+                            1 -> MarketTab(
+                                marketJson = marketTodayJson,
+                                isRefreshing = isRefreshing,
+                                onRefresh = {
+                                    scope.launch {
+                                        val r = ArthaSutraApi.getMarketToday(tokenStore.accessToken)
+                                        if (r.ok) marketTodayJson = r.json
+                                    }
+                                },
+                                onOpenUrl = onOpenCustomTab,
+                            )
+                            2 -> AiHubTab(
                                 aiStatusJson = aiStatusJson,
                                 connectorUrl = connectorUrl,
                                 connectorPrefix = connectorPrefix,
@@ -892,7 +913,40 @@ private fun ArthaSutraRoot(
                                 recentAlerts = alertHistory,
                                 recentNotes = thesisNotes,
                                 isRefreshing = isRefreshing,
+                                refreshingSource = refreshingAiSource,
                                 onRefresh = { scope.launch { refreshAll() } },
+                                onRefreshSource = { src ->
+                                    scope.launch {
+                                        refreshingAiSource = src
+                                        try {
+                                            val r = ArthaSutraApi.getAiStatus(tokenStore.accessToken, source = src)
+                                            if (r.ok) {
+                                                val updated = r.json.optJSONArray("sources")?.optJSONObject(0)
+                                                if (updated != null) {
+                                                    val nextArr = JSONArray()
+                                                    val oldArr = aiStatusJson.optJSONArray("sources") ?: JSONArray()
+                                                    var replaced = false
+                                                    for (i in 0 until oldArr.length()) {
+                                                        val item = oldArr.optJSONObject(i) ?: continue
+                                                        if (item.optString("id").equals(src, true)) {
+                                                            nextArr.put(updated)
+                                                            replaced = true
+                                                        } else {
+                                                            nextArr.put(item)
+                                                        }
+                                                    }
+                                                    if (!replaced) nextArr.put(updated)
+                                                    aiStatusJson = JSONObject(aiStatusJson.toString())
+                                                        .put("totalHits", r.json.optInt("totalHits", aiStatusJson.optInt("totalHits", 0)))
+                                                        .put("sources", nextArr)
+                                                }
+                                                snackbar.showSnackbar("${src.replaceFirstChar { it.uppercase() }} status refreshed")
+                                            }
+                                        } finally {
+                                            refreshingAiSource = ""
+                                        }
+                                    }
+                                },
                                 onCopyText = { label, text ->
                                     onCopyText(label, text)
                                     scope.launch { snackbar.showSnackbar("Copied $label") }
@@ -938,13 +992,13 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                             )
-                            2 -> WatchlistTab(
+                            3 -> WatchlistTab(
                                 items = watchlistItems,
                                 isRefreshing = isRefreshing,
                                 onRefresh = { scope.launch { refreshAll() } },
-                                onAddStock = { sym, exch, buy, sell, note ->
+                                onAddStock = { sym, exch, buy, sell, note, prio ->
                                     scope.launch {
-                                        val r = ArthaSutraApi.addWatchlist(tokenStore.accessToken, sym, exch, buy, sell, note)
+                                        val r = ArthaSutraApi.addWatchlist(tokenStore.accessToken, sym, exch, buy, sell, note, priority = prio)
                                         if (r.ok) {
                                             refreshAll()
                                             snackbar.showSnackbar("Added $sym")
@@ -963,6 +1017,10 @@ private fun ArthaSutraRoot(
                                             snackbar.showSnackbar("Could not remove: ${r.error}")
                                         }
                                     }
+                                },
+                                onSearchInstruments = { q, type ->
+                                    val r = ArthaSutraApi.searchInstruments(tokenStore.accessToken, q, type)
+                                    if (r.ok) toList(r.json.optJSONArray("results")) else emptyList()
                                 },
                                 onOpenUrl = onOpenExternal,
                             )

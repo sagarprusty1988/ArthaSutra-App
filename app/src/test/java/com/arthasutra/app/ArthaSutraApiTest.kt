@@ -360,4 +360,35 @@ class ArthaSutraApiTest {
         assertEquals(750000.0, state.goals[0].remainingAmount ?: 0.0, 0.01)
         assertEquals("25%", state.suggestions[0].metrics[0].value)
     }
+
+    @Test
+    fun phase1EndpointsUseExpectedMethodsAndPaths() = runTest {
+        repeat(5) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ok":true}"""),
+            )
+        }
+
+        ArthaSutraApi.getAiStatus("tokP", source = "claude")
+        assertEquals("/api/ai/status?source=claude", server.takeRequest().path)
+
+        ArthaSutraApi.deleteAlert("tokP", "alt_42")
+        val da = server.takeRequest()
+        assertEquals("DELETE", da.method)
+        assertEquals("/api/alerts/alt_42", da.path)
+
+        ArthaSutraApi.clearAllAlerts("tokP")
+        val ca = server.takeRequest()
+        assertEquals("DELETE", ca.method)
+        assertEquals("/api/alerts", ca.path)
+
+        ArthaSutraApi.searchInstruments("tokP", "HDFC", "stock")
+        assertEquals("/api/search?q=HDFC&type=stock&limit=10", server.takeRequest().path)
+
+        ArthaSutraApi.getMarketToday("tokP")
+        assertEquals("/api/market/today", server.takeRequest().path)
+    }
 }

@@ -3,6 +3,7 @@ package com.arthasutra.app.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,7 +109,7 @@ val AVAILABLE_AGENTS = listOf(
     AgentModule("portfolio", "Portfolio", "Track holdings, P&L & daily movement"),
     AgentModule("kite", "Zerodha Kite", "Optional live broker holdings & margins"),
     AgentModule("memory", "Smart Memory", "Remembers your risk style & investment notes"),
-    AgentModule("alerts", "Notifications", "Instant Email & WhatsApp alerts"),
+    AgentModule("alerts", "Notifications", "Instant App Inbox alerts"),
 )
 
 @Composable
@@ -390,9 +391,9 @@ fun ProfileTab(
                 }
             }
 
-            // Pictorial One-Click AI Apps Card
+            // Simple App-Only Alerts Card
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -403,14 +404,13 @@ fun ProfileTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            IconBadge(Icons.Rounded.AutoAwesome, colors.purple)
+                            IconBadge(Icons.Rounded.NotificationsActive, colors.green)
                             Column {
-                                Text("Connect Your AI App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("App Inbox Alerts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    if (connectorUrl.isNotBlank()) "Your personal link is ready • Tap an app"
-                                    else "Tap an app for easy 1-minute setup",
+                                    "All alerts & AI findings deliver inside your app inbox",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (connectorUrl.isNotBlank()) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -422,66 +422,18 @@ fun ProfileTab(
                             )
                         }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AiAppTile(
-                            name = "Claude",
-                            icon = Icons.Rounded.AutoAwesome,
-                            tint = colors.amber,
-                            copied = lastCopiedApp == "Claude",
-                            modifier = Modifier.weight(1f),
-                            onClick = { selectedAiApp = AiApp.CLAUDE },
-                        )
-                        AiAppTile(
-                            name = "Gemini",
-                            icon = Icons.Rounded.AutoAwesome,
-                            tint = colors.blue,
-                            copied = lastCopiedApp == "Gemini",
-                            modifier = Modifier.weight(1f),
-                            onClick = { selectedAiApp = AiApp.GEMINI },
-                        )
-                        AiAppTile(
-                            name = "ChatGPT",
-                            icon = Icons.Rounded.Chat,
-                            tint = colors.green,
-                            copied = lastCopiedApp == "ChatGPT",
-                            modifier = Modifier.weight(1f),
-                            onClick = { selectedAiApp = AiApp.CHATGPT },
-                        )
-                    }
-                }
-            }
-
-            // Simple Alerts Card
-            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconBadge(Icons.Rounded.NotificationsActive, colors.green)
-                        Column {
-                            Text("Where to Send Alerts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text("Gmail sends directly • WhatsApp opens ready to tap", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
                     OutlinedTextField(
-                        value = emailTo,
-                        onValueChange = { emailTo = it },
-                        label = { Text("Email Address") },
+                        value = thresholdStr,
+                        onValueChange = { thresholdStr = it },
+                        label = { Text("Big Move Alert Threshold (%)") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = whatsappTo,
-                        onValueChange = { whatsappTo = it },
-                        label = { Text("WhatsApp Number") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            onClick = { onSaveAlerts(emailTo, whatsappTo, telegramId, thresholdStr.toDoubleOrNull()) },
+                            onClick = { onSaveAlerts("", "", "", thresholdStr.toDoubleOrNull()) },
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.weight(1f).height(48.dp),
                         ) { Text("Save") }
@@ -492,7 +444,7 @@ fun ProfileTab(
                         ) {
                             Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.padding(horizontal = 4.dp))
-                            Text("Send Test")
+                            Text("Test Alert")
                         }
                     }
                 }
@@ -749,14 +701,34 @@ fun WatchlistTab(
     items: List<JSONObject>,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
-    onAddStock: (symbol: String, exchange: String, targetBuy: Double?, targetSell: Double?, note: String) -> Unit,
+    onAddStock: (symbol: String, exchange: String, targetBuy: Double?, targetSell: Double?, note: String, priority: String) -> Unit,
     onRemoveStock: (symbol: String) -> Unit,
+    onSearchInstruments: suspend (query: String, type: String) -> List<JSONObject> = { _, _ -> emptyList() },
     onOpenUrl: (String) -> Unit,
 ) {
     val colors = semanticColors()
     var showAdd by remember { mutableStateOf(false) }
     var pendingDeleteSymbol by remember { mutableStateOf<String?>(null) }
     var expandedKey by remember { mutableStateOf<String?>(null) }
+    var activeFilter by remember { mutableStateOf("all") }
+
+    val filteredItems = remember(items, activeFilter) {
+        items.filter { it ->
+            val aType = it.optString("assetType", it.optString("asset_type")).uppercase()
+            val sym = it.optString("symbol").uppercase()
+            val isMf = aType == "MF" || sym.startsWith("INF") || it.optString("assetLabel") == "Mutual Fund"
+            val isEtf = aType == "ETF" || it.optString("assetLabel").contains("ETF", true)
+            val triggers = it.optJSONArray("triggers")
+            val hasTrigger = triggers != null && triggers.length() > 0
+            when (activeFilter) {
+                "eq" -> !isMf && !isEtf
+                "mf" -> isMf
+                "etf" -> isEtf
+                "targets" -> hasTrigger
+                else -> true
+            }
+        }
+    }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -779,7 +751,7 @@ fun WatchlistTab(
                     Column {
                         Text("My Watchlist", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
-                            "${items.size} ${if (items.size == 1) "item" else "items"} • Tap card for chart",
+                            "${filteredItems.size} of ${items.size} items • Tap card for chart",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -794,9 +766,28 @@ fun WatchlistTab(
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    "all" to "All",
+                    "eq" to "Stocks",
+                    "mf" to "Mutual Funds",
+                    "etf" to "ETFs",
+                    "targets" to "Targets Hit",
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = activeFilter == key,
+                        onClick = { activeFilter = key },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
 
-            if (items.isEmpty()) {
+            if (filteredItems.isEmpty()) {
                 Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
                     Column(
                         modifier = Modifier.padding(28.dp).fillMaxWidth(),
@@ -804,10 +795,15 @@ fun WatchlistTab(
                     ) {
                         Icon(Icons.Rounded.ShowChart, contentDescription = null, modifier = Modifier.size(44.dp), tint = colors.blue)
                         Spacer(Modifier.height(10.dp))
-                        Text("Your watchlist is empty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (items.isEmpty()) "Your watchlist is empty" else "No items match this filter",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Tap Add to follow stocks, ETFs, or mutual funds.",
+                            if (items.isEmpty()) "Tap Add to search stocks, ETFs, or mutual funds."
+                            else "Switch filter above to view all saved items.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -818,7 +814,35 @@ fun WatchlistTab(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
-                    items(items, key = { it.optString("symbol") + "_" + it.optString("exchange", "NSE") }) { item ->
+                    val orderedGroups = listOf(
+                        "Stocks" to filteredItems.filter {
+                            val a = it.optString("assetType", it.optString("asset_type")).uppercase()
+                            val s = it.optString("symbol").uppercase()
+                            val lbl = it.optString("assetLabel")
+                            a != "MF" && a != "ETF" && !s.startsWith("INF") && lbl != "Mutual Fund" && !lbl.contains("ETF", true)
+                        },
+                        "Mutual Funds" to filteredItems.filter {
+                            val a = it.optString("assetType", it.optString("asset_type")).uppercase()
+                            val s = it.optString("symbol").uppercase()
+                            a == "MF" || s.startsWith("INF") || it.optString("assetLabel") == "Mutual Fund"
+                        },
+                        "ETFs" to filteredItems.filter {
+                            val a = it.optString("assetType", it.optString("asset_type")).uppercase()
+                            a == "ETF" || it.optString("assetLabel").contains("ETF", true)
+                        },
+                    ).filter { it.second.isNotEmpty() }
+
+                    orderedGroups.forEach { (groupTitle, groupItems) ->
+                        item(key = "hdr_$groupTitle") {
+                            Text(
+                                "$groupTitle (${groupItems.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        items(groupItems, key = { it.optString("symbol") + "_" + it.optString("exchange", "NSE") }) { item ->
                         val symbol = item.optString("symbol")
                         val exchange = item.optString("exchange", "NSE")
                         val cardKey = "${symbol}_$exchange"
@@ -1013,6 +1037,7 @@ fun WatchlistTab(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -1020,24 +1045,80 @@ fun WatchlistTab(
 
     if (showAdd) {
         var sym by remember { mutableStateOf("") }
+        var searchQuery by remember { mutableStateOf("") }
+        var searchResults by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
         var exch by remember { mutableStateOf("NSE") }
         var buy by remember { mutableStateOf("") }
         var sell by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }
+        var priority by remember { mutableStateOf("normal") }
+
+        LaunchedEffect(searchQuery) {
+            val q = searchQuery.trim()
+            if (q.length < 2 || q.equals(sym, true)) {
+                searchResults = emptyList()
+                return@LaunchedEffect
+            }
+            delay(300)
+            searchResults = onSearchInstruments(q, "all")
+        }
+
         AlertDialog(
             onDismissRequest = { showAdd = false },
             shape = RoundedCornerShape(28.dp),
             title = { Text("Track a Stock or Fund", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = sym, onValueChange = { sym = it.uppercase() }, label = { Text("Symbol / Fund Code (e.g. INFY)") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            sym = it.trim().uppercase()
+                        },
+                        label = { Text("Search Name or Symbol (e.g. HDFC, Tata)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    if (searchResults.isNotEmpty()) {
+                        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
+                            Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                searchResults.take(5).forEach { r ->
+                                    val rSym = r.optString("symbol")
+                                    val rName = r.optString("name", rSym)
+                                    val rExch = r.optString("exchange", "NSE")
+                                    val rLabel = r.optString("assetLabel", rExch)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                sym = rSym
+                                                searchQuery = rSym
+                                                if (rExch in listOf("NSE", "BSE")) exch = rExch
+                                                searchResults = emptyList()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(rName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(rSym, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        StatusPill(rLabel, colors.blue)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("NSE", "BSE").forEach { option ->
-                            FilterChip(
-                                selected = exch == option,
-                                onClick = { exch = option },
-                                label = { Text(option) },
-                            )
+                            FilterChip(selected = exch == option, onClick = { exch = option }, label = { Text(option) })
+                        }
+                    }
+                    Text("Priority", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("high" to "High", "normal" to "Normal", "low" to "Low").forEach { (k, lbl) ->
+                            FilterChip(selected = priority == k, onClick = { priority = k }, label = { Text(lbl) })
                         }
                     }
                     OutlinedTextField(value = buy, onValueChange = { buy = it }, label = { Text("Buy Alert Price (optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(14.dp))
@@ -1048,7 +1129,7 @@ fun WatchlistTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        onAddStock(sym, exch, buy.toDoubleOrNull(), sell.toDoubleOrNull(), note)
+                        onAddStock(sym, exch, buy.toDoubleOrNull(), sell.toDoubleOrNull(), note, priority)
                         showAdd = false
                     },
                     enabled = sym.isNotBlank(),
@@ -1089,11 +1170,14 @@ fun HistoryTab(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
     onMarkAllRead: () -> Unit = {},
+    onDeleteAlert: (alertId: String) -> Unit = {},
+    onClearAllAlerts: () -> Unit = {},
     onAddNote: (symbol: String, title: String, content: String) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     val colors = semanticColors()
     var showNoteDialog by remember { mutableStateOf(false) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -1123,6 +1207,11 @@ fun HistoryTab(
                     if (unreadCount > 0) {
                         TextButton(onClick = onMarkAllRead) { Text("Mark read") }
                     }
+                    if (alerts.isNotEmpty()) {
+                        TextButton(onClick = { showClearAllDialog = true }) {
+                            Text("Clear all", color = colors.red)
+                        }
+                    }
                     IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh history") }
                     Button(onClick = { showNoteDialog = true }, shape = RoundedCornerShape(16.dp)) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1130,6 +1219,21 @@ fun HistoryTab(
                         Text("Note")
                     }
                 }
+            }
+
+            if (showClearAllDialog) {
+                AlertDialog(
+                    onDismissRequest = { showClearAllDialog = false },
+                    shape = RoundedCornerShape(28.dp),
+                    title = { Text("Clear all notifications?", fontWeight = FontWeight.Bold) },
+                    text = { Text("This removes all ${alerts.size} notifications from your inbox.") },
+                    confirmButton = {
+                        Button(onClick = { onClearAllAlerts(); showClearAllDialog = false }) { Text("Clear All") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearAllDialog = false }) { Text("Cancel") }
+                    },
+                )
             }
 
             // Alerts Feed (ALL entries)
@@ -1193,6 +1297,20 @@ fun HistoryTab(
                                             modifier = Modifier.weight(1f).padding(end = 6.dp),
                                         )
                                         StatusPill(friendlyStatus, pillColor)
+                                        val alertId = a.optString("id")
+                                        if (alertId.isNotBlank()) {
+                                            IconButton(
+                                                onClick = { onDeleteAlert(alertId) },
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Delete notification",
+                                                    tint = colors.red,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                     val recipient = a.optString("recipient")
                                     val metaParts = listOfNotNull(
@@ -1340,18 +1458,44 @@ fun KiteSyncTab(
     val colors = semanticColors()
     var showAdd by remember { mutableStateOf(false) }
     var expandedKey by remember { mutableStateOf<String?>(null) }
-    val summary = portfolioJson.optJSONObject("summary") ?: JSONObject()
+    var portfolioFilter by remember { mutableStateOf("all") }
+    val summary = portfolioJson.optJSONObject("dedupedSummary")
+        ?: portfolioJson.optJSONObject("summary")
+        ?: JSONObject()
     val kiteSummary = portfolioJson.optJSONObject("kiteSummary")
     val kitePortfolio = portfolioJson.optJSONObject("kitePortfolio")
     val kiteLive = portfolioJson.optJSONObject("kiteLive")
-    val liveEqHoldings = extractJsonObjectList(kitePortfolio?.opt("stocks"))
-        .ifEmpty { extractJsonObjectList(kiteLive?.opt("holdings")) }
-    val liveMfHoldings = extractJsonObjectList(kitePortfolio?.opt("mutualFunds"))
-        .ifEmpty { extractJsonObjectList(kiteLive?.opt("mfHoldings") ?: kiteLive?.opt("mf_holdings")) }
-    val holdingsArr = portfolioJson.optJSONArray("holdings")
+    val hasDedupedAll = portfolioJson.has("allHoldings") && (portfolioJson.optJSONArray("allHoldings")?.length() ?: 0) >= 0
+    val liveEqHoldings = if (hasDedupedAll) emptyList() else {
+        extractJsonObjectList(kitePortfolio?.opt("stocks"))
+            .ifEmpty { extractJsonObjectList(kiteLive?.opt("holdings")) }
+    }
+    val liveMfHoldings = if (hasDedupedAll) emptyList() else {
+        extractJsonObjectList(kitePortfolio?.opt("mutualFunds"))
+            .ifEmpty { extractJsonObjectList(kiteLive?.opt("mfHoldings") ?: kiteLive?.opt("mf_holdings")) }
+    }
+    val rawAllArr = portfolioJson.optJSONArray("allHoldings")
+        ?: portfolioJson.optJSONArray("holdings")
         ?: portfolioJson.optJSONArray("topHoldings")
         ?: JSONArray()
-    val holdings = (0 until holdingsArr.length()).map { holdingsArr.optJSONObject(it) ?: JSONObject() }
+    val rawHoldings = (0 until rawAllArr.length()).mapNotNull { rawAllArr.optJSONObject(it) }
+    val holdings = remember(rawHoldings, portfolioFilter) {
+        rawHoldings.filter { h ->
+            val aType = h.optString("assetType", h.optString("asset_type")).uppercase()
+            val sym = h.optString("symbol").uppercase()
+            val isMf = aType == "MF" || sym.startsWith("INF") || h.optString("assetLabel") == "Mutual Fund"
+            val isEtf = aType == "ETF" || h.optString("assetLabel").contains("ETF", true)
+            val pnl = h.optDouble("pnl", 0.0)
+            when (portfolioFilter) {
+                "eq" -> !isMf && !isEtf
+                "mf" -> isMf
+                "etf" -> isEtf
+                "profit" -> h.optBoolean("hasLivePrice", false) && pnl >= 0.0
+                "loss" -> h.optBoolean("hasLivePrice", false) && pnl < 0.0
+                else -> true
+            }
+        }
+    }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -1374,12 +1518,12 @@ fun KiteSyncTab(
                             IconBadge(Icons.Rounded.AccountBalanceWallet, colors.orange)
                             Column {
                                 Text(
-                                    text = if (kiteConnected) "Zerodha Kite Linked" else "Link Zerodha Kite",
+                                    text = if (kiteConnected) "Zerodha Kite (Read-Only)" else "Link Zerodha Kite",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = if (kiteConnected) "Live holdings & mutual funds synced" else "Optional — sync your live holdings in 1 tap",
+                                    text = if (kiteConnected) "Read-only live sync • Duplicate funds merged" else "Optional read-only sync • No trading allowed",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1455,6 +1599,28 @@ fun KiteSyncTab(
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.padding(horizontal = 2.dp))
                         Text("Add")
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "all" to "All",
+                        "eq" to "Stocks",
+                        "mf" to "Mutual Funds",
+                        "etf" to "ETFs",
+                        "profit" to "Profit",
+                        "loss" to "Loss",
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = portfolioFilter == key,
+                            onClick = { portfolioFilter = key },
+                            label = { Text(label) },
+                        )
                     }
                 }
             }

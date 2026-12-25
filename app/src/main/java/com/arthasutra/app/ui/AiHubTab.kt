@@ -59,7 +59,9 @@ fun AiHubTab(
     recentAlerts: List<JSONObject>,
     recentNotes: List<JSONObject>,
     isRefreshing: Boolean = false,
+    refreshingSource: String = "",
     onRefresh: () -> Unit,
+    onRefreshSource: (sourceId: String) -> Unit = { onRefresh() },
     onCopyText: (label: String, text: String) -> Unit,
     onOpenInAppTab: (String) -> Unit,
     onOpenExternal: (String) -> Unit,
@@ -253,16 +255,36 @@ fun AiHubTab(
                                 )
                             }
                         }
+                        val isThisRefreshing = refreshingSource == aiApp.sourceId
+                        IconButton(
+                            onClick = { onRefreshSource(aiApp.sourceId) },
+                            enabled = !isThisRefreshing,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            if (isThisRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh ${aiApp.displayName} status",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         if (isConnected) {
                             IconButton(
                                 onClick = { activeSetupApp = aiApp },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
                                     Icons.Rounded.Edit,
                                     contentDescription = "Edit or reconfigure ${aiApp.displayName}",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                             Icon(

@@ -235,57 +235,6 @@ fun LoginScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = { showEmailForm = !showEmailForm }) {
-                        Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.padding(horizontal = 4.dp))
-                        Text(if (showEmailForm) "Hide email sign-in" else "Use Email & Password")
-                    }
-
-                    AnimatedVisibility(visible = showEmailForm) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                            OutlinedTextField(
-                                value = email,
-                                onValueChange = { email = it },
-                                label = { Text("Email") },
-                                leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = password,
-                                onValueChange = { password = it },
-                                label = { Text("Password (6+ characters)") },
-                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                                trailingIcon = {
-                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                        Icon(
-                                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
-                                        )
-                                    }
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            OutlinedButton(
-                                onClick = { onPasswordLogin(email, password) },
-                                enabled = !isLoading && disclaimerAccepted && email.isNotBlank() && password.length >= 6,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth().height(50.dp),
-                            ) {
-                                Text("Continue", style = MaterialTheme.typography.titleSmall)
-                            }
-                        }
-                    }
-
                     if (isLoading) {
                         Spacer(Modifier.height(14.dp))
                         CircularProgressIndicator(modifier = Modifier.size(28.dp))
@@ -308,12 +257,6 @@ fun LoginScreen(
                 Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.padding(horizontal = 3.dp))
                 Text("Disclaimer", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-            }
-            TextButton(
-                onClick = { onOpenUrl("${ArthaSutraApi.baseUrl()}/register/google") },
-                enabled = disclaimerAccepted,
-            ) {
-                Text("Create account in browser", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
