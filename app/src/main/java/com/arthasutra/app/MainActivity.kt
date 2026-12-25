@@ -93,6 +93,7 @@ import com.arthasutra.app.ui.WatchlistTab
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.ui.platform.LocalContext
+import com.arthasutra.app.data.AgentParsers
 import com.arthasutra.app.data.LocalDataCache
 import com.arthasutra.app.ui.SimulationSheet
 import kotlinx.coroutines.async

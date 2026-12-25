@@ -913,8 +913,14 @@ private fun ResearchDetailSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GoalCard(goal: GoalModel, onDelete: () -> Unit) {
+private fun GoalCard(
+    goal: GoalModel,
+    onToggleActive: (Boolean) -> Unit,
+    onToggleCadence: (String) -> Unit,
+    onDelete: () -> Unit,
+) {
     val colors = semanticColors()
     val target = goal.targetAmount
     val pct = if (target != null && target > 0.0) (goal.currentAmount / target).toFloat().coerceIn(0f, 1f) else 0f
@@ -924,7 +930,7 @@ private fun GoalCard(goal: GoalModel, onDelete: () -> Unit) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconBadge(Icons.Rounded.Flag, colors.blue)
+                    IconBadge(Icons.Rounded.Flag, if (goal.isActive) colors.blue else colors.slate)
                     Column {
                         Text(goal.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
@@ -940,6 +946,23 @@ private fun GoalCard(goal: GoalModel, onDelete: () -> Unit) {
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete goal", tint = colors.red)
                 }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(
+                    selected = goal.isActive,
+                    onClick = { onToggleActive(!goal.isActive) },
+                    label = { Text(if (goal.isActive) "Active (Linked)" else "Paused — Tap to Activate", style = MaterialTheme.typography.labelSmall) },
+                )
+                FilterChip(
+                    selected = goal.cadence == "active_market_30m",
+                    onClick = { onToggleCadence("active_market_30m") },
+                    label = { Text("30m Market", style = MaterialTheme.typography.labelSmall) },
+                )
+                FilterChip(
+                    selected = goal.cadence == "overnight_daily",
+                    onClick = { onToggleCadence("overnight_daily") },
+                    label = { Text("Overnight", style = MaterialTheme.typography.labelSmall) },
+                )
             }
             if (target != null && target > 0.0) {
                 LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth())
