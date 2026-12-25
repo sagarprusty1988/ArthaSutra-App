@@ -129,7 +129,7 @@ fun MarketTab(
                     val chgPct = idx.optDouble("changePct", 0.0)
                     val isUp = chgPct >= 0.0
                     val accent = if (isUp) colors.green else colors.red
-                    val closes = toDoubleList(idx.optJSONArray("recentCloses"))
+                    val closes = idx.optJSONArray("recentCloses").toDoubleList()
                     val gfUrl = idx.optString("googleFinanceUrl")
 
                     Card(
@@ -164,7 +164,7 @@ fun MarketTab(
                             }
                             if (closes.size >= 2) {
                                 SparklineChart(
-                                    values = closes,
+                                    points = closes,
                                     lineColor = accent,
                                     modifier = Modifier.fillMaxWidth().height(54.dp),
                                 )
