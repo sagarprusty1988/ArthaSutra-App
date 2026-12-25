@@ -221,6 +221,16 @@ object ArthaSutraApi {
     suspend fun runAgentNow(token: String) =
         request("/api/agent/run", method = "POST", token = token)
 
+    suspend fun toggleAgents(token: String, payload: JSONObject) =
+        request("/api/agent/toggle", method = "POST", jsonBody = payload, token = token)
+
+    suspend fun notifySuggestions(token: String, suggestionId: String = "", includeSaved: Boolean = true): ApiResult {
+        val payload = JSONObject()
+            .put("suggestionId", suggestionId)
+            .put("includeSaved", includeSaved)
+        return request("/api/suggestions/notify", method = "POST", jsonBody = payload, token = token)
+    }
+
     suspend fun listWatchlist(token: String) =
         request("/api/watchlist?includeQuotes=true&showDetails=true", token = token)
 

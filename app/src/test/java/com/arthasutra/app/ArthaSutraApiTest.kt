@@ -314,4 +314,50 @@ class ArthaSutraApiTest {
         assertEquals("POST", rn.method)
         assertEquals("/api/agent/run", rn.path)
     }
+
+    @Test
+    fun toggleAndNotifyEndpointsAndParserWorkCleanly() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"ok":true,"enabled":false}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"ok":true,"notifiedCount":2}"""),
+        )
+
+        ArthaSutraApi.toggleAgents("tokT", JSONObject().put("agentId", "risk_guard").put("paused", true))
+        val tgReq = server.takeRequest()
+        assertEquals("POST", tgReq.method)
+        assertEquals("/api/agent/toggle", tgReq.path)
+        val tgBody = JSONObject(tgReq.body.readUtf8())
+        assertEquals("risk_guard", tgBody.getString("agentId"))
+        assertEquals(true, tgBody.getBoolean("paused"))
+
+        ArthaSutraApi.notifySuggestions("tokT", includeSaved = true)
+        val ntReq = server.takeRequest()
+        assertEquals("POST", ntReq.method)
+        assertEquals("/api/suggestions/notify", ntReq.path)
+
+        val state = com.arthasutra.app.data.AgentParsers.parseHubState(
+            configJson = JSONObject(
+                """{"hasKey":true,"enabled":true,"runsToday":1,"maxRunsPerDay":4,"schedule":"always_on","agents":[{"id":"goal_planner","name":"Goal Planner","enabled":true,"paused":false,"state":"watching","stateLabel":"Active 24x7","headlineStat":"25% avg","subStat":"₹75L gap","researchCount":1,"newCount":1}]}""",
+            ),
+            goalsJson = JSONObject(
+                """{"goals":[{"id":"g1","title":"Retirement","goalType":"retirement","targetAmount":1000000,"currentAmount":250000,"remainingAmount":750000,"requiredMonthlySip":15000,"progressPct":25.0}]}""",
+            ),
+            suggestionsJson = JSONObject(
+                """{"suggestions":[{"id":"s1","agentId":"goal_planner","agentName":"Goal Planner","title":"Stay steady","summary":"On track.","status":"new","metrics":[{"label":"Progress","value":"25%","delta":"+₹2.5L","tone":"positive"}]}]}""",
+            ),
+        )
+        assertEquals(true, state.anyAgentWorking)
+        assertEquals(1, state.activeAgentCount)
+        assertEquals(1, state.goals.size)
+        assertEquals(750000.0, state.goals[0].remainingAmount ?: 0.0, 0.01)
+        assertEquals("25%", state.suggestions[0].metrics[0].value)
+    }
 }

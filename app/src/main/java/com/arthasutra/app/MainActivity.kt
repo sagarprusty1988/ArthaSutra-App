@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.arthasutra.app.data.AgentHubState
+import com.arthasutra.app.data.AgentRepository
 import com.arthasutra.app.data.AiConnectorLinks
 import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.data.TokenStore
@@ -274,10 +276,9 @@ private fun ArthaSutraRoot(
     var unreadAlertCount by remember { mutableIntStateOf(0) }
     var thesisNotes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var movers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var goalsList by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var suggestionsList by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var agentConfigJson by remember { mutableStateOf(JSONObject()) }
+    var agentHubState by remember { mutableStateOf(AgentHubState()) }
     var isRunningAgent by remember { mutableStateOf(false) }
+    var isNotifyingResearch by remember { mutableStateOf(false) }
     var kiteConnected by remember { mutableStateOf(false) }
 
     fun toList(arr: JSONArray?): List<JSONObject> {
@@ -360,16 +361,12 @@ private fun ArthaSutraRoot(
             val anRes = ArthaSutraApi.analyzePortfolio(tok)
             if (anRes.ok) movers = toList(anRes.json.optJSONArray("movers"))
 
-            val goalsRes = ArthaSutraApi.getGoals(tok)
-            if (goalsRes.ok) goalsList = toList(goalsRes.json.optJSONArray("goals"))
+            val hubRes = AgentRepository.fetchHubState(tok, previous = agentHubState)
+            if (hubRes.ok && hubRes.data != null) {
+                agentHubState = hubRes.data
+            }
 
-            val sugRes = ArthaSutraApi.getSuggestions(tok)
-            if (sugRes.ok) suggestionsList = toList(sugRes.json.optJSONArray("suggestions"))
-
-            val agRes = ArthaSutraApi.getAgentConfig(tok)
-            if (agRes.ok) agentConfigJson = agRes.json
-
-            stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok || goalsRes.ok
+            stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok || hubRes.ok
         } finally {
             isRefreshing = false
         }
@@ -459,10 +456,10 @@ private fun ArthaSutraRoot(
                                     "profile" -> "Profile & Settings"
                                     "notifications" -> "Notifications & History"
                                     else -> when (pagerState.currentPage) {
-                                        0 -> "Talk to AI"
-                                        1 -> "Watchlist"
-                                        2 -> "Portfolio"
-                                        else -> "Goals"
+                                        0 -> "Goals & Agents"
+                                        1 -> "Talk to AI"
+                                        2 -> "Watchlist"
+                                        else -> "Portfolio"
                                     }
                                 },
                                 fontWeight = FontWeight.SemiBold,
@@ -540,26 +537,38 @@ private fun ArthaSutraRoot(
                     NavigationBarItem(
                         selected = pagerState.currentPage == 0,
                         onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Talk to AI") },
-                        label = { Text("Talk to AI") },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (agentHubState.newResearchCount > 0) {
+                                        Badge {
+                                            Text(if (agentHubState.newResearchCount > 99) "99+" else "${agentHubState.newResearchCount}")
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Flag, contentDescription = "Goals")
+                            }
+                        },
+                        label = { Text("Goals") },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 1,
                         onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
-                        label = { Text("Watchlist") },
+                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Talk to AI") },
+                        label = { Text("Talk to AI") },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 2,
                         onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                        icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = "Portfolio") },
-                        label = { Text("Portfolio") },
+                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
+                        label = { Text("Watchlist") },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 3,
                         onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
-                        icon = { Icon(Icons.Rounded.Flag, contentDescription = "Goals") },
-                        label = { Text("Goals") },
+                        icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = "Portfolio") },
+                        label = { Text("Portfolio") },
                     )
                 }
             }
@@ -744,10 +753,9 @@ private fun ArthaSutraRoot(
                             connectorPrefix = ""
                             aiStatusJson = JSONObject()
                             unreadAlertCount = 0
-                            goalsList = emptyList()
-                            suggestionsList = emptyList()
-                            agentConfigJson = JSONObject()
+                            agentHubState = AgentHubState()
                             isRunningAgent = false
+                            isNotifyingResearch = false
                         },
                     )
                     "notifications" -> HistoryTab(
@@ -782,7 +790,101 @@ private fun ArthaSutraRoot(
                     )
                     else -> HorizontalPager(state = pagerState) { page ->
                         when (page) {
-                            0 -> AiHubTab(
+                            0 -> GoalsTab(
+                                hubState = agentHubState,
+                                isRefreshing = isRefreshing,
+                                isRunningAgent = isRunningAgent,
+                                isNotifying = isNotifyingResearch,
+                                onRefresh = { scope.launch { refreshAll() } },
+                                onAddGoal = { payload ->
+                                    scope.launch {
+                                        val r = AgentRepository.addGoal(tokenStore.accessToken, payload)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onDeleteGoal = { gid ->
+                                    scope.launch {
+                                        val r = AgentRepository.deleteGoal(tokenStore.accessToken, gid)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onSuggestionFeedback = { sid, status ->
+                                    scope.launch {
+                                        val r = AgentRepository.sendFeedback(tokenStore.accessToken, sid, status)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onSaveAgentConfig = { payload, onDone ->
+                                    scope.launch {
+                                        val r = AgentRepository.saveConfig(tokenStore.accessToken, payload)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar(r.message)
+                                            onDone(true)
+                                        } else {
+                                            snackbar.showSnackbar(r.error)
+                                            onDone(false)
+                                        }
+                                    }
+                                },
+                                onDeleteAgentKey = {
+                                    scope.launch {
+                                        val r = AgentRepository.deleteKey(tokenStore.accessToken)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onToggleAllAgents = { enabled ->
+                                    scope.launch {
+                                        val r = AgentRepository.setMasterEnabled(tokenStore.accessToken, enabled)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onToggleSingleAgent = { agentId, paused ->
+                                    scope.launch {
+                                        val r = AgentRepository.setAgentPaused(tokenStore.accessToken, agentId, paused)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onRunAgentNow = {
+                                    scope.launch {
+                                        isRunningAgent = true
+                                        try {
+                                            val r = AgentRepository.runNow(tokenStore.accessToken)
+                                            if (r.ok) refreshAll()
+                                            snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                        } finally {
+                                            isRunningAgent = false
+                                        }
+                                    }
+                                },
+                                onNotifyAllResearch = {
+                                    scope.launch {
+                                        isNotifyingResearch = true
+                                        try {
+                                            val r = AgentRepository.notifyResearch(tokenStore.accessToken, includeSaved = true)
+                                            if (r.ok) refreshAll()
+                                            snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                        } finally {
+                                            isNotifyingResearch = false
+                                        }
+                                    }
+                                },
+                                onNotifySingleResearch = { sid ->
+                                    scope.launch {
+                                        val r = AgentRepository.notifyResearch(tokenStore.accessToken, suggestionId = sid)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onOpenUrl = onOpenExternal,
+                            )
+                            1 -> AiHubTab(
                                 aiStatusJson = aiStatusJson,
                                 connectorUrl = connectorUrl,
                                 connectorPrefix = connectorPrefix,
@@ -836,7 +938,7 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                             )
-                            1 -> WatchlistTab(
+                            2 -> WatchlistTab(
                                 items = watchlistItems,
                                 isRefreshing = isRefreshing,
                                 onRefresh = { scope.launch { refreshAll() } },
@@ -864,7 +966,7 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenExternal,
                             )
-                            2 -> KiteSyncTab(
+                            else -> KiteSyncTab(
                                 userId = userId,
                                 kiteConnected = kiteConnected,
                                 portfolioJson = portfolioJson,
@@ -884,88 +986,6 @@ private fun ArthaSutraRoot(
                                             snackbar.showSnackbar("Saved $sym")
                                         } else {
                                             snackbar.showSnackbar("Could not save: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onOpenUrl = onOpenExternal,
-                            )
-                            else -> GoalsTab(
-                                goals = goalsList,
-                                suggestions = suggestionsList,
-                                agentConfig = agentConfigJson,
-                                isRefreshing = isRefreshing,
-                                isRunningAgent = isRunningAgent,
-                                onRefresh = { scope.launch { refreshAll() } },
-                                onAddGoal = { payload ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.createGoal(tokenStore.accessToken, payload)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("Goal saved")
-                                        } else {
-                                            snackbar.showSnackbar("Could not save goal: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onDeleteGoal = { gid ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.deleteGoal(tokenStore.accessToken, gid)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("Goal removed")
-                                        } else {
-                                            snackbar.showSnackbar("Could not remove: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onSuggestionFeedback = { sid, status ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.sendSuggestionFeedback(tokenStore.accessToken, sid, status)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar(if (status == "saved") "Saved — AI will learn from this" else "Dismissed")
-                                        } else {
-                                            snackbar.showSnackbar("Could not update: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onSaveAgentConfig = { payload, onDone ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.saveAgentConfig(tokenStore.accessToken, payload)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("AI Researcher saved!")
-                                            onDone(true)
-                                        } else {
-                                            snackbar.showSnackbar(r.error.ifBlank { "Could not verify API key" })
-                                            onDone(false)
-                                        }
-                                    }
-                                },
-                                onDeleteAgentKey = {
-                                    scope.launch {
-                                        val r = ArthaSutraApi.deleteAgentKey(tokenStore.accessToken)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("API key removed")
-                                        } else {
-                                            snackbar.showSnackbar("Could not remove key: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onRunAgentNow = {
-                                    scope.launch {
-                                        isRunningAgent = true
-                                        try {
-                                            val r = ArthaSutraApi.runAgentNow(tokenStore.accessToken)
-                                            if (r.ok) {
-                                                refreshAll()
-                                                snackbar.showSnackbar("Fresh research ideas ready!")
-                                            } else {
-                                                snackbar.showSnackbar(r.error.ifBlank { "Could not run right now" })
-                                            }
-                                        } finally {
-                                            isRunningAgent = false
                                         }
                                     }
                                 },
