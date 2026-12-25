@@ -8,7 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,19 +30,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.FlightTakeoff
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
@@ -63,6 +69,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,11 +95,41 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arthasutra.app.data.AgentHubState
+import com.arthasutra.app.data.AiApp
 import com.arthasutra.app.data.GoalModel
 import com.arthasutra.app.data.ResearchMetric
 import com.arthasutra.app.data.ResearchSuggestion
 import com.arthasutra.app.data.SpecialistAgent
 import org.json.JSONObject
+import java.time.LocalDate
+
+private data class GoalTemplate(
+    val title: String,
+    val goalType: String,
+    val targetAmount: String,
+    val monthlySip: String,
+    val yearsAhead: Int,
+    val riskLevel: String,
+    val subtitle: String,
+    val icon: ImageVector,
+)
+
+private val INDIAN_GOAL_TEMPLATES = listOf(
+    GoalTemplate("Retirement Plan", "retirement", "30000000", "25000", 20, "moderate", "₹3 Cr • 20 yrs", Icons.Rounded.Savings),
+    GoalTemplate("Buy a Car", "custom", "1500000", "25000", 4, "conservative", "₹15 L • 4 yrs", Icons.Rounded.DirectionsCar),
+    GoalTemplate("Buy a House", "house", "10000000", "50000", 8, "moderate", "₹1 Cr • 8 yrs", Icons.Rounded.Home),
+    GoalTemplate("Destination Marriage", "custom", "2500000", "40000", 3, "conservative", "₹25 L • 3 yrs", Icons.Rounded.Celebration),
+    GoalTemplate("Child Education", "education", "5000000", "20000", 12, "moderate", "₹50 L • 12 yrs", Icons.Rounded.School),
+    GoalTemplate("Emergency Fund", "emergency", "600000", "20000", 1, "conservative", "₹6 L • 1 yr", Icons.Rounded.Security),
+    GoalTemplate("World Tour", "custom", "500000", "15000", 2, "conservative", "₹5 L • 2 yrs", Icons.Rounded.FlightTakeoff),
+    GoalTemplate("Wealth & Tax Saver", "wealth", "1500000", "12500", 5, "aggressive", "₹15 L • 5 yrs", Icons.Rounded.Flag),
+)
+
+private fun apiKeyUrlFor(provider: String): Pair<String, String> = when (provider.lowercase()) {
+    "openai" -> "Get OpenAI API Key" to "https://platform.openai.com/api-keys"
+    "anthropic" -> "Get Claude API Key" to "https://console.anthropic.com/settings/keys"
+    else -> "Get Free Gemini API Key" to "https://aistudio.google.com/app/apikey"
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -113,6 +152,8 @@ fun GoalsTab(
     onOpenUrl: (String) -> Unit,
 ) {
     val colors = semanticColors()
+    var activeSection by remember { mutableStateOf("goals") } // goals | ideas | team
+    var pendingTemplate by remember { mutableStateOf<GoalTemplate?>(null) }
     var showAddGoal by remember { mutableStateOf(false) }
     var showAgentSetup by remember { mutableStateOf(false) }
     var suggestionFilter by remember { mutableStateOf("new") }
@@ -137,59 +178,20 @@ fun GoalsTab(
                     else -> sug.status == "new"
                 }
             }
-            .filter { sug ->
-                selectedAgentFilter == null || sug.agentId == selectedAgentFilter
-            }
+            .filter { sug -> selectedAgentFilter == null || sug.agentId == selectedAgentFilter }
     }
 
-    val hasAnyNotifiableResearch = hubState.suggestions.any { it.status != "dismissed" }
-    val lastScanFriendly = formatFriendlyTimestamp(hubState.lastScanAt.ifBlank { hubState.lastRunAt })
-    val activeProviderLabel = hubState.provider.replaceFirstChar { it.uppercase() }
-
-    val displayAgents = remember(hubState.agents, hubState.hasKey, hubState.enabled, hubState.goals.size) {
+    val displayAgents = remember(hubState.agents, hubState.hasKey, hubState.goals.size) {
         if (hubState.agents.isNotEmpty()) hubState.agents
         else listOf(
-            SpecialistAgent(
-                id = "goal_planner",
-                name = "Goal Planner",
-                shortDesc = "Tracks ₹ targets, progress & SIP pace",
-                enabled = false,
-                paused = true,
-                state = if (hubState.hasKey) "paused" else "needs_key",
-                stateLabel = if (hubState.hasKey) "Paused" else "Setup Needed",
-                headlineStat = "${hubState.goals.size} goals",
-                subStat = "Add target to track",
-                researchCount = 0,
-                newCount = 0,
-            ),
-            SpecialistAgent(
-                id = "market_watcher",
-                name = "Market Watcher",
-                shortDesc = "Watches NIFTY, SENSEX & your watchlist",
-                enabled = false,
-                paused = true,
-                state = if (hubState.hasKey) "paused" else "needs_key",
-                stateLabel = if (hubState.hasKey) "Paused" else "Setup Needed",
-                headlineStat = "Live Scan",
-                subStat = "30m market checks",
-                researchCount = 0,
-                newCount = 0,
-            ),
-            SpecialistAgent(
-                id = "risk_guard",
-                name = "Risk Guard",
-                shortDesc = "Spots concentration & big swings",
-                enabled = false,
-                paused = true,
-                state = if (hubState.hasKey) "paused" else "needs_key",
-                stateLabel = if (hubState.hasKey) "Paused" else "Setup Needed",
-                headlineStat = "Ready",
-                subStat = "Auto risk checks",
-                researchCount = 0,
-                newCount = 0,
-            ),
+            SpecialistAgent("goal_planner", "Goal Planner", "Tracks ₹ targets & SIP pace", false, true, if (hubState.hasKey) "paused" else "needs_key", if (hubState.hasKey) "Paused" else "Setup Needed", "${hubState.goals.size} goals", "Tap to filter", 0, 0),
+            SpecialistAgent("market_watcher", "Market Watcher", "Watches NIFTY & watchlist", false, true, if (hubState.hasKey) "paused" else "needs_key", if (hubState.hasKey) "Paused" else "Setup Needed", "Live Scan", "30m checks", 0, 0),
+            SpecialistAgent("risk_guard", "Risk Guard", "Spots big swings & risk", false, true, if (hubState.hasKey) "paused" else "needs_key", if (hubState.hasKey) "Paused" else "Setup Needed", "Ready", "Auto checks", 0, 0),
         )
     }
+
+    val hasAnyNotifiable = hubState.suggestions.any { it.status != "dismissed" }
+    val newCount = hubState.suggestions.count { it.status == "new" }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -201,356 +203,321 @@ fun GoalsTab(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
         ) {
-            // 1. Live Command Hero Card
+            // 1. Clean Slim Status Strip (no heavy clutter!)
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = if (hubState.anyAgentWorking) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                         },
                     ),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                IconBadge(
-                                    Icons.Rounded.AutoAwesome,
-                                    if (hubState.anyAgentWorking) MaterialTheme.colorScheme.primary else colors.amber,
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(9.dp)
-                                                .clip(CircleShape)
-                                                .alpha(if (hubState.anyAgentWorking || isRunningAgent) pulseAlpha else 1f)
-                                                .background(
-                                                    when {
-                                                        isRunningAgent -> MaterialTheme.colorScheme.primary
-                                                        hubState.anyAgentWorking -> colors.green
-                                                        hubState.hasKey -> colors.amber
-                                                        else -> MaterialTheme.colorScheme.outline
-                                                    },
-                                                ),
-                                        )
-                                        Text(
-                                            text = when {
-                                                isRunningAgent -> "Agents Researching..."
-                                                hubState.anyAgentWorking -> "${hubState.activeAgentCount} Agents Working"
-                                                hubState.hasKey -> "Agents Paused"
-                                                else -> "Meet Your AI Team"
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                    Text(
-                                        text = if (hubState.hasKey) {
-                                            "$activeProviderLabel • ${hubState.modelId} • ${hubState.runsToday}/${hubState.maxRunsPerDay} runs today"
-                                        } else {
-                                            "Bring your key once — your 3 agents watch goals & markets automatically"
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .alpha(if (hubState.anyAgentWorking || isRunningAgent) pulseAlpha else 1f)
+                                    .background(
+                                        when {
+                                            isRunningAgent -> MaterialTheme.colorScheme.primary
+                                            hubState.anyAgentWorking -> colors.green
+                                            hubState.hasKey -> colors.amber
+                                            else -> MaterialTheme.colorScheme.outline
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            IconButton(onClick = onRefresh) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh goals and agents")
-                            }
-                        }
-
-                        // Background scan & privacy status
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = buildString {
-                                    append(hubState.nextCheckLabel)
-                                    if (lastScanFriendly.isNotBlank()) append(" • Scan $lastScanFriendly")
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                    ),
                             )
+                            Column {
+                                Text(
+                                    text = when {
+                                        isRunningAgent -> "Researching now..."
+                                        hubState.anyAgentWorking -> "${hubState.activeAgentCount} Agents Working"
+                                        hubState.hasKey -> "Agents Paused"
+                                        else -> "Set up your AI Team"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (hubState.hasKey) {
+                                        "${hubState.provider.replaceFirstChar { it.uppercase() }} • ${hubState.runsToday}/${hubState.maxRunsPerDay} runs today"
+                                    } else {
+                                        "Private • Free-tier key link inside"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
 
-                        if (hubState.lastErrorFriendly.isNotBlank()) {
-                            Text(hubState.lastErrorFriendly, style = MaterialTheme.typography.bodySmall, color = colors.red)
-                        }
-
-                        // Controls row
                         if (hubState.hasKey) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Button(
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
                                     onClick = onRunAgentNow,
                                     enabled = !isRunningAgent && hubState.activeAgentCount > 0,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.size(36.dp),
                                 ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (isRunningAgent) "Running..." else "Run Now", maxLines = 1)
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Run agents now", tint = MaterialTheme.colorScheme.primary)
                                 }
-                                FilledTonalButton(
+                                IconButton(
                                     onClick = { onToggleAllAgents(!hubState.enabled) },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
                                         if (hubState.enabled) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                        contentDescription = if (hubState.enabled) "Pause all agents" else "Resume all agents",
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (hubState.enabled) "Pause All" else "Resume All", maxLines = 1)
                                 }
-                                IconButton(onClick = { showAgentSetup = true }) {
+                                IconButton(onClick = { showAgentSetup = true }, modifier = Modifier.size(36.dp)) {
                                     Icon(Icons.Rounded.Tune, contentDescription = "Agent settings")
                                 }
                             }
-                            if (hasAnyNotifiableResearch) {
-                                OutlinedButton(
-                                    onClick = onNotifyAllResearch,
-                                    enabled = !isNotifying,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isNotifying) "Sending digest..." else "Notify All Research (${hubState.suggestions.count { it.status != "dismissed" }})")
-                                }
-                            }
                         } else {
-                            Button(
+                            FilledTonalButton(
                                 onClick = { showAgentSetup = true },
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             ) {
-                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Start Your AI Team (Free-Tier Available)")
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                hubState.isolationNote,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Live Market Pulse Strip (if snapshot available)
-            if (hubState.marketSnapshot.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        hubState.marketSnapshot.forEach { m ->
-                            val isUp = m.changePct >= 0.0
-                            val toneColor = if (isUp) colors.green else colors.red
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(m.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    Text("${"%,.0f".format(m.price)}", style = MaterialTheme.typography.labelMedium)
-                                    Text(
-                                        "${if (isUp) "+" else ""}${"%.2f".format(m.changePct)}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = toneColor,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Interactive Specialist Agents Strip
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Your Active Agents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        if (selectedAgentFilter != null) {
-                            TextButton(onClick = { selectedAgentFilter = null }) {
-                                Text("Show All")
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        displayAgents.forEach { agent ->
-                            val isSelected = selectedAgentFilter == agent.id
-                            SpecialistAgentCard(
-                                agent = agent,
-                                selected = isSelected,
-                                canToggle = hubState.hasKey && hubState.enabled,
-                                onSelect = {
-                                    selectedAgentFilter = if (isSelected) null else agent.id
-                                },
-                                onTogglePause = {
-                                    onToggleSingleAgent(agent.id, !agent.paused)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. Research Ideas with Numbers Header + Filter Chips
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Research With Numbers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        if (hasAnyNotifiableResearch) {
-                            TextButton(onClick = onNotifyAllResearch, enabled = !isNotifying) {
-                                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Notify All")
+                                Text("Set Up")
                             }
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("new" to "New (${hubState.suggestions.count { it.status == "new" }})", "saved" to "Saved", "all" to "All").forEach { (key, label) ->
-                            FilterChip(
-                                selected = suggestionFilter == key,
-                                onClick = { suggestionFilter = key },
-                                label = { Text(label) },
-                            )
-                        }
-                        if (selectedAgentFilter != null) {
-                            val label = displayAgents.firstOrNull { it.id == selectedAgentFilter }?.name ?: "Agent"
-                            FilterChip(
-                                selected = true,
-                                onClick = { selectedAgentFilter = null },
-                                label = { Text("$label ×") },
-                            )
-                        }
-                    }
-                    Text(
-                        "Educational research with verified context numbers — not SEBI investment advice.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
 
-            if (filteredSuggestions.isEmpty()) {
+            if (hubState.lastErrorFriendly.isNotBlank()) {
                 item {
-                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-                        Text(
-                            if (hubState.hasKey) "No findings in this filter yet. Tap Run Now above or wait for the next 30-min scan."
-                            else "Connect your API key above to let Goal Planner, Market Watcher & Risk Guard post numbers here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(18.dp),
+                    Surface(shape = RoundedCornerShape(14.dp), color = colors.red.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+                        Text(hubState.lastErrorFriendly, style = MaterialTheme.typography.bodySmall, color = colors.red, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+
+            // 2. Clean 3-Way Segmented Switcher (keeps Tab 1 super calm & focused!)
+            item {
+                val segments = listOf(
+                    "goals" to "Goals (${hubState.goals.size})",
+                    "ideas" to if (newCount > 0) "Ideas ($newCount)" else "Ideas",
+                    "team" to "AI Team",
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    segments.forEachIndexed { idx, (key, label) ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = segments.size),
+                            onClick = { activeSection = key },
+                            selected = activeSection == key,
+                            label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge) },
                         )
                     }
                 }
-            } else {
-                items(filteredSuggestions, key = { it.id }) { sug ->
-                    ResearchSuggestionCard(
-                        suggestion = sug,
-                        onExpand = { expandedSuggestion = sug },
-                        onNotifyOne = { onNotifySingleResearch(sug.id) },
-                        onFeedback = { status -> onSuggestionFeedback(sug.id, status) },
-                        onOpenUrl = onOpenUrl,
-                    )
-                }
             }
 
-            // 5. My Goals Section
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("My Goals (${hubState.goals.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Button(onClick = { showAddGoal = true }, shape = RoundedCornerShape(16.dp)) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Goal")
+            // 3. Focused Section Body
+            when (activeSection) {
+                "goals" -> {
+                    if (hubState.goals.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Your Active Goals", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                TextButton(onClick = { pendingTemplate = null; showAddGoal = true }) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("Custom Goal")
+                                }
+                            }
+                        }
+                        items(hubState.goals, key = { it.id }) { goal ->
+                            GoalCard(goal = goal, onDelete = { pendingDeleteGoalId = goal.id })
+                        }
                     }
-                }
-            }
 
-            if (hubState.goals.isEmpty()) {
-                item {
-                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-                        Row(modifier = Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconBadge(Icons.Rounded.Flag, colors.blue)
+                    // Popular Indian Predefined Goals Grid
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    if (hubState.goals.isEmpty()) "Pick a Popular Indian Goal" else "Add Another Goal",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                if (hubState.goals.isEmpty()) {
+                                    TextButton(onClick = { pendingTemplate = null; showAddGoal = true }) {
+                                        Text("Custom")
+                                    }
+                                }
+                            }
                             Text(
-                                "Add a goal like Retirement, Home, or Child Education so your Goal Planner computes exact SIP & gap numbers.",
+                                "Tap any goal to start with smart Indian defaults — customize anytime.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
+
+                    items(INDIAN_GOAL_TEMPLATES.chunked(2), key = { row -> row.joinToString("_") { it.title } }) { pair ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { tpl ->
+                                GoalTemplateCard(
+                                    template = tpl,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        pendingTemplate = tpl
+                                        showAddGoal = true
+                                    },
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
-            } else {
-                items(hubState.goals, key = { it.id }) { goal ->
-                    GoalCard(goal = goal, onDelete = { pendingDeleteGoalId = goal.id })
+
+                "ideas" -> {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("new" to "New", "saved" to "Saved", "all" to "All").forEach { (key, label) ->
+                                    FilterChip(selected = suggestionFilter == key, onClick = { suggestionFilter = key }, label = { Text(label) })
+                                }
+                            }
+                            if (hasAnyNotifiable) {
+                                TextButton(onClick = onNotifyAllResearch, enabled = !isNotifying) {
+                                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Notify All")
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedAgentFilter != null) {
+                        item {
+                            val name = displayAgents.firstOrNull { it.id == selectedAgentFilter }?.name ?: "Agent"
+                            FilterChip(selected = true, onClick = { selectedAgentFilter = null }, label = { Text("Filtered: $name ×") })
+                        }
+                    }
+
+                    if (filteredSuggestions.isEmpty()) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("No research ideas yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (hubState.hasKey) "Tap Run Now above to generate fresh goal-aligned research with numbers."
+                                        else "Add your API key (free tier available) to let your 3 AI agents research automatically.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (!hubState.hasKey) {
+                                        Button(onClick = { showAgentSetup = true }, shape = RoundedCornerShape(14.dp)) {
+                                            Text("Set Up API Key")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(filteredSuggestions, key = { it.id }) { sug ->
+                            ResearchSuggestionCard(
+                                suggestion = sug,
+                                onExpand = { expandedSuggestion = sug },
+                                onNotifyOne = { onNotifySingleResearch(sug.id) },
+                                onFeedback = { status -> onSuggestionFeedback(sug.id, status) },
+                                onOpenUrl = onOpenUrl,
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    item {
+                        Text(
+                            "Tap any agent to view its research ideas, or pause it individually anytime.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(displayAgents, key = { it.id }) { agent ->
+                        SpecialistAgentRowCard(
+                            agent = agent,
+                            canToggle = hubState.hasKey && hubState.enabled,
+                            onViewIdeas = {
+                                selectedAgentFilter = agent.id
+                                activeSection = "ideas"
+                            },
+                            onTogglePause = { onToggleSingleAgent(agent.id, !agent.paused) },
+                        )
+                    }
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.blue)
+                                Text(
+                                    hubState.isolationNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = { showAgentSetup = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (hubState.hasKey) "Change Model, Key or Schedule" else "Add API Key (Free Tier Available)")
+                        }
+                    }
                 }
             }
         }
     }
 
-    // Add Goal Dialog
     if (showAddGoal) {
         AddGoalDialog(
-            onDismiss = { showAddGoal = false },
+            template = pendingTemplate,
+            onDismiss = { showAddGoal = false; pendingTemplate = null },
             onSave = { obj ->
                 onAddGoal(obj)
                 showAddGoal = false
+                pendingTemplate = null
             },
         )
     }
 
-    // Delete Goal Confirm
     pendingDeleteGoalId?.let { idToDel ->
         AlertDialog(
             onDismissRequest = { pendingDeleteGoalId = null },
@@ -564,45 +531,61 @@ fun GoalsTab(
         )
     }
 
-    // Expanded Research Detail Bottom Sheet
     expandedSuggestion?.let { sug ->
         ResearchDetailSheet(
             suggestion = sug,
             onDismiss = { expandedSuggestion = null },
-            onNotify = {
-                onNotifySingleResearch(sug.id)
-                expandedSuggestion = null
-            },
-            onFeedback = { status ->
-                onSuggestionFeedback(sug.id, status)
-                expandedSuggestion = null
-            },
+            onNotify = { onNotifySingleResearch(sug.id); expandedSuggestion = null },
+            onFeedback = { status -> onSuggestionFeedback(sug.id, status); expandedSuggestion = null },
             onOpenUrl = onOpenUrl,
         )
     }
 
-    // Agent Setup Sheet
     if (showAgentSetup) {
         AgentSetupSheet(
             hubState = hubState,
             onDismiss = { showAgentSetup = false },
-            onSave = { payload ->
-                onSaveAgentConfig(payload) { ok -> if (ok) showAgentSetup = false }
-            },
-            onDeleteKey = {
-                onDeleteAgentKey()
-                showAgentSetup = false
-            },
+            onSave = { payload -> onSaveAgentConfig(payload) { ok -> if (ok) showAgentSetup = false } },
+            onDeleteKey = { onDeleteAgentKey(); showAgentSetup = false },
+            onOpenUrl = onOpenUrl,
         )
     }
 }
 
 @Composable
-private fun SpecialistAgentCard(
+private fun GoalTemplateCard(
+    template: GoalTemplate,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = semanticColors()
+    val tint = when (template.goalType) {
+        "retirement" -> colors.blue
+        "house" -> colors.green
+        "education" -> colors.purple
+        "emergency" -> colors.amber
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconBadge(template.icon, tint)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(template.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(template.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecialistAgentRowCard(
     agent: SpecialistAgent,
-    selected: Boolean,
     canToggle: Boolean,
-    onSelect: () -> Unit,
+    onViewIdeas: () -> Unit,
     onTogglePause: () -> Unit,
 ) {
     val colors = semanticColors()
@@ -613,51 +596,33 @@ private fun SpecialistAgentCard(
     }
     val statusColor = when (agent.state) {
         "watching" -> colors.green
-        "paused" -> colors.amber
+        "paused", "limit_reached" -> colors.amber
         "error" -> colors.red
-        "limit_reached" -> colors.amber
         else -> MaterialTheme.colorScheme.outline
     }
 
-    Card(
-        onClick = onSelect,
-        shape = RoundedCornerShape(20.dp),
-        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            else MaterialTheme.colorScheme.surface,
-        ),
-        modifier = Modifier.width(164.dp),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(icon, contentDescription = null, tint = statusColor, modifier = Modifier.size(20.dp))
-                if (canToggle) {
-                    IconButton(
-                        onClick = onTogglePause,
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Icon(
-                            if (agent.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                            contentDescription = if (agent.paused) "Resume ${agent.name}" else "Pause ${agent.name}",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                } else {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+    Card(onClick = onViewIdeas, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconBadge(icon, statusColor)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(agent.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    StatusPill(agent.stateLabel, statusColor)
+                }
+                Text("${agent.headlineStat} • ${agent.subStat}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (canToggle) {
+                IconButton(onClick = onTogglePause) {
+                    Icon(
+                        if (agent.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        contentDescription = if (agent.paused) "Resume ${agent.name}" else "Pause ${agent.name}",
+                    )
                 }
             }
-            Text(agent.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(agent.headlineStat.ifBlank { "Ready" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-            Text(agent.subStat.ifBlank { agent.stateLabel }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            StatusPill(
-                text = if (agent.researchCount > 0) "${agent.stateLabel} • ${agent.researchCount}" else agent.stateLabel,
-                color = statusColor,
-            )
         }
     }
 }
@@ -666,9 +631,8 @@ private fun SpecialistAgentCard(
 private fun MetricsGrid(metrics: List<ResearchMetric>) {
     if (metrics.isEmpty()) return
     val colors = semanticColors()
-    val rows = metrics.chunked(2)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        rows.forEach { pair ->
+        metrics.chunked(2).forEach { pair ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { m ->
                     val toneColor: Color = when (m.tone) {
@@ -691,9 +655,7 @@ private fun MetricsGrid(metrics: List<ResearchMetric>) {
                         }
                     }
                 }
-                if (pair.size == 1) {
-                    Spacer(Modifier.weight(1f))
-                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -714,11 +676,7 @@ private fun ResearchSuggestionCard(
         "risk_guard" -> colors.amber
         else -> colors.blue
     }
-    Card(
-        onClick = onExpand,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-    ) {
+    Card(onClick = onExpand, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
@@ -730,9 +688,7 @@ private fun ResearchSuggestionCard(
                 }
             }
             Text(suggestion.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (suggestion.metrics.isNotEmpty()) {
-                MetricsGrid(suggestion.metrics)
-            }
+            if (suggestion.metrics.isNotEmpty()) MetricsGrid(suggestion.metrics)
             Text(suggestion.summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (suggestion.relatedSymbols.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -742,7 +698,7 @@ private fun ResearchSuggestionCard(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.clickable {
                                 val url = if (sym.startsWith("INF")) "https://coin.zerodha.com/mf/fund/$sym"
-                                else "https://kite.zerodha.com/chart/ext/tvc/NSE/$sym"
+                                else "https://www.google.com/finance/quote/$sym:NSE"
                                 onOpenUrl(url)
                             },
                         ) {
@@ -781,17 +737,9 @@ private fun ResearchDetailSheet(
 ) {
     val colors = semanticColors()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -799,9 +747,7 @@ private fun ResearchDetailSheet(
                 Text(suggestion.confidence.replaceFirstChar { it.uppercase() } + " confidence", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(suggestion.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            if (suggestion.metrics.isNotEmpty()) {
-                MetricsGrid(suggestion.metrics)
-            }
+            if (suggestion.metrics.isNotEmpty()) MetricsGrid(suggestion.metrics)
             Text(suggestion.summary, style = MaterialTheme.typography.bodyMedium)
             if (suggestion.rationale.isNotBlank()) {
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) {
@@ -818,7 +764,7 @@ private fun ResearchDetailSheet(
                             selected = false,
                             onClick = {
                                 val url = if (sym.startsWith("INF")) "https://coin.zerodha.com/mf/fund/$sym"
-                                else "https://kite.zerodha.com/chart/ext/tvc/NSE/$sym"
+                                else "https://www.google.com/finance/quote/$sym:NSE"
                                 onOpenUrl(url)
                             },
                             label = { Text("Open $sym") },
@@ -833,12 +779,8 @@ private fun ResearchDetailSheet(
             }
             if (suggestion.status == "new") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onFeedback("dismissed") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
-                        Text("Dismiss")
-                    }
-                    FilledTonalButton(onClick = { onFeedback("saved") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
-                        Text("Save Idea")
-                    }
+                    OutlinedButton(onClick = { onFeedback("dismissed") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) { Text("Dismiss") }
+                    FilledTonalButton(onClick = { onFeedback("saved") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) { Text("Save Idea") }
                 }
             }
         }
@@ -854,11 +796,7 @@ private fun GoalCard(goal: GoalModel, onDelete: () -> Unit) {
 
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     IconBadge(Icons.Rounded.Flag, colors.blue)
                     Column {
@@ -887,19 +825,10 @@ private fun GoalCard(goal: GoalModel, onDelete: () -> Unit) {
                     goal.remainingAmount?.let { if (it > 0) add(ResearchMetric("Gap Left", formatInr(it, 0))) }
                     goal.requiredMonthlySip?.let {
                         val onTrack = goal.monthlySip > 0 && goal.monthlySip >= it
-                        add(
-                            ResearchMetric(
-                                label = "Req. SIP/mo",
-                                value = formatInr(it, 0),
-                                delta = if (goal.monthlySip > 0) "Now ${formatInr(goal.monthlySip, 0)}" else "",
-                                tone = if (onTrack) "positive" else "warning",
-                            ),
-                        )
+                        add(ResearchMetric("Req. SIP/mo", formatInr(it, 0), if (goal.monthlySip > 0) "Now ${formatInr(goal.monthlySip, 0)}" else "", if (onTrack) "positive" else "warning"))
                     }
                 }
                 if (extraMetrics.isNotEmpty()) MetricsGrid(extraMetrics)
-            } else if (goal.monthlySip > 0.0) {
-                Text("Monthly SIP: ${formatInr(goal.monthlySip, 0)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (goal.intentNotes.isNotBlank()) {
                 Text(goal.intentNotes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -910,32 +839,40 @@ private fun GoalCard(goal: GoalModel, onDelete: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddGoalDialog(onDismiss: () -> Unit, onSave: (JSONObject) -> Unit) {
-    var title by remember { mutableStateOf("") }
-    var goalType by remember { mutableStateOf("wealth") }
-    var target by remember { mutableStateOf("") }
-    var current by remember { mutableStateOf("") }
-    var sip by remember { mutableStateOf("") }
-    var targetDate by remember { mutableStateOf("") }
-    var risk by remember { mutableStateOf("moderate") }
-    var notes by remember { mutableStateOf("") }
+private fun AddGoalDialog(
+    template: GoalTemplate?,
+    onDismiss: () -> Unit,
+    onSave: (JSONObject) -> Unit,
+) {
+    val defaultTargetYear = remember(template) {
+        val yrs = template?.yearsAhead ?: 5
+        "${LocalDate.now().year + yrs}-06"
+    }
+    var title by remember(template) { mutableStateOf(template?.title ?: "") }
+    var goalType by remember(template) { mutableStateOf(template?.goalType ?: "wealth") }
+    var target by remember(template) { mutableStateOf(template?.targetAmount ?: "") }
+    var current by remember(template) { mutableStateOf("") }
+    var sip by remember(template) { mutableStateOf(template?.monthlySip ?: "") }
+    var targetDate by remember(template) { mutableStateOf(defaultTargetYear) }
+    var risk by remember(template) { mutableStateOf(template?.riskLevel ?: "moderate") }
+    var notes by remember(template) { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
-        title = { Text("Add a Goal", fontWeight = FontWeight.Bold) },
+        title = { Text(if (template != null) template.title else "Add a Custom Goal", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Goal Name (e.g. Retirement)") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Goal Name") }, singleLine = true, shape = RoundedCornerShape(14.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("wealth" to "Wealth", "retirement" to "Retirement", "education" to "Education", "house" to "Home", "emergency" to "Safety").forEach { (k, lbl) ->
                         FilterChip(selected = goalType == k, onClick = { goalType = k }, label = { Text(lbl) })
                     }
                 }
                 OutlinedTextField(value = target, onValueChange = { target = it }, label = { Text("Target Amount (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(14.dp))
-                OutlinedTextField(value = current, onValueChange = { current = it }, label = { Text("Saved So Far (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(14.dp))
-                OutlinedTextField(value = sip, onValueChange = { sip = it }, label = { Text("Monthly SIP (₹, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(14.dp))
-                OutlinedTextField(value = targetDate, onValueChange = { targetDate = it }, label = { Text("Target Year/Date (e.g. 2035-06)") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                OutlinedTextField(value = current, onValueChange = { current = it }, label = { Text("Saved So Far (₹, optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(14.dp))
+                OutlinedTextField(value = sip, onValueChange = { sip = it }, label = { Text("Monthly SIP (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(14.dp))
+                OutlinedTextField(value = targetDate, onValueChange = { targetDate = it }, label = { Text("Target Date (YYYY-MM)") }, singleLine = true, shape = RoundedCornerShape(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("conservative" to "Low Risk", "moderate" to "Balanced", "aggressive" to "High Growth").forEach { (k, lbl) ->
                         FilterChip(selected = risk == k, onClick = { risk = k }, label = { Text(lbl) })
@@ -972,6 +909,7 @@ private fun AgentSetupSheet(
     onDismiss: () -> Unit,
     onSave: (JSONObject) -> Unit,
     onDeleteKey: () -> Unit,
+    onOpenUrl: (String) -> Unit,
 ) {
     val colors = semanticColors()
     var provider by remember { mutableStateOf(hubState.provider.ifBlank { "gemini" }) }
@@ -981,33 +919,26 @@ private fun AgentSetupSheet(
     var showKey by remember { mutableStateOf(false) }
 
     val providerModels = hubState.models.filter { it.provider == provider }
+    val (keyLinkLabel, keyLinkUrl) = apiKeyUrlFor(provider)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Configure Your AI Team", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
-                "Strictly private to your account. Your key is encrypted on the server, never shown again, and you can pause or delete it anytime.",
+                "Strictly private to your account. Encrypted on the server — you can pause or delete it anytime.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
-                    Triple("gemini", "Gemini", com.arthasutra.app.data.AiApp.GEMINI),
-                    Triple("openai", "OpenAI", com.arthasutra.app.data.AiApp.CHATGPT),
-                    Triple("anthropic", "Claude", com.arthasutra.app.data.AiApp.CLAUDE),
+                    Triple("gemini", "Gemini", AiApp.GEMINI),
+                    Triple("openai", "OpenAI", AiApp.CHATGPT),
+                    Triple("anthropic", "Claude", AiApp.CLAUDE),
                 ).forEach { (pid, lbl, aiApp) ->
                     FilterChip(
                         selected = provider == pid,
@@ -1021,6 +952,17 @@ private fun AgentSetupSheet(
                         label = { Text(lbl) },
                     )
                 }
+            }
+
+            // 1-Tap Official API Key Generator Link!
+            FilledTonalButton(
+                onClick = { onOpenUrl(keyLinkUrl) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(keyLinkLabel, fontWeight = FontWeight.SemiBold)
             }
 
             providerModels.forEach { m ->
@@ -1056,7 +998,7 @@ private fun AgentSetupSheet(
                 shape = RoundedCornerShape(14.dp),
             )
 
-            Text("Background Automation Mode (IST)", style = MaterialTheme.typography.labelLarge)
+            Text("Background Mode (IST)", style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
                     "always_on" to "Always Active (30m)",

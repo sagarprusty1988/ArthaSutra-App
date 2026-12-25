@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShowChart
@@ -60,6 +63,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -711,6 +715,27 @@ fun WatchlistTab(
     var pendingDeleteSymbol by remember { mutableStateOf<String?>(null) }
     var expandedKey by remember { mutableStateOf<String?>(null) }
     var activeFilter by remember { mutableStateOf("all") }
+    var quickSearch by remember { mutableStateOf("") }
+    var quickResults by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchDoneFor by remember { mutableStateOf("") }
+    var quickPriority by remember { mutableStateOf("normal") }
+
+    LaunchedEffect(quickSearch) {
+        val q = quickSearch.trim()
+        if (q.length < 2) {
+            quickResults = emptyList()
+            isSearching = false
+            searchDoneFor = ""
+            return@LaunchedEffect
+        }
+        isSearching = true
+        delay(300)
+        val res = runCatching { onSearchInstruments(q, "all") }.getOrDefault(emptyList())
+        quickResults = res
+        searchDoneFor = q
+        isSearching = false
+    }
 
     val filteredItems = remember(items, activeFilter) {
         items.filter { it ->
@@ -751,7 +776,7 @@ fun WatchlistTab(
                     Column {
                         Text("My Watchlist", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
-                            "${filteredItems.size} of ${items.size} items • Tap card for chart",
+                            "${filteredItems.size} of ${items.size} items • Tap card for graph",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -759,13 +784,155 @@ fun WatchlistTab(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh watchlist") }
-                    Button(onClick = { showAdd = true }, shape = RoundedCornerShape(16.dp)) {
+                    OutlinedButton(onClick = { showAdd = true }, shape = RoundedCornerShape(16.dp)) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.padding(horizontal = 2.dp))
-                        Text("Add")
+                        Text("Custom")
                     }
                 }
             }
+            Spacer(Modifier.height(10.dp))
+
+            // Always-visible Search-to-Add Bar
+            OutlinedTextField(
+                value = quickSearch,
+                onValueChange = { quickSearch = it },
+                placeholder = { Text("Search stock, ETF or mutual fund to add...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (isSearching) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else if (quickSearch.isNotBlank()) {
+                        IconButton(onClick = { quickSearch = ""; quickResults = emptyList() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            AnimatedVisibility(visible = quickSearch.trim().length >= 2 && (quickResults.isNotEmpty() || (!isSearching && searchDoneFor == quickSearch.trim()))) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (quickResults.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Priority when adding:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("high" to "High", "normal" to "Normal", "low" to "Low").forEach { (k, lbl) ->
+                                        FilterChip(
+                                            selected = quickPriority == k,
+                                            onClick = { quickPriority = k },
+                                            label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider()
+                            Column(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 270.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                quickResults.take(8).forEach { r ->
+                                    val rSym = r.optString("symbol")
+                                    val rName = r.optString("name", rSym).ifBlank { rSym }
+                                    val rExch = r.optString("exchange", "NSE")
+                                    val rType = r.optString("assetType", if (rExch == "AMFI") "MF" else "EQ").uppercase()
+                                    val rIsMf = rType == "MF" || rExch.equals("AMFI", true)
+                                    val rLabel = r.optString("assetLabel").ifBlank { if (rIsMf) "Mutual Fund" else rExch }
+                                    val rScheme = r.optString("schemeCode")
+                                    val rHouse = r.optString("fundHouse")
+                                    val rNav = r.optDouble("nav", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
+                                    val rGfUrl = r.optString("googleFinanceUrl").ifBlank {
+                                        if (!rIsMf && rSym.isNotBlank()) "https://www.google.com/finance/quote/$rSym:${if (rExch.equals("BSE", true)) "BOM" else "NSE"}" else ""
+                                    }
+                                    val addSym = if (rIsMf && rSym.isBlank()) rScheme else rSym
+                                    val addExch = if (rIsMf) "AMFI" else if (rExch in listOf("NSE", "BSE")) rExch else "NSE"
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(rName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                StatusPill(rLabel, if (rIsMf) colors.orange else colors.blue)
+                                                Text(
+                                                    buildString {
+                                                        if (rIsMf) {
+                                                            if (rScheme.isNotBlank()) append("Code $rScheme")
+                                                            if (rNav != null) {
+                                                                if (isNotEmpty()) append(" • ")
+                                                                append("NAV ${formatInr(rNav)}")
+                                                            }
+                                                        } else {
+                                                            append(rSym)
+                                                        }
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            if (rIsMf && rHouse.isNotBlank()) {
+                                                Text(rHouse, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        if (rGfUrl.isNotBlank()) {
+                                            IconButton(onClick = { onOpenUrl(rGfUrl) }, modifier = Modifier.size(34.dp)) {
+                                                Icon(Icons.Rounded.OpenInNew, contentDescription = "Open Google Finance", modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onAddStock(addSym, addExch, null, null, "", quickPriority)
+                                                quickSearch = ""
+                                                quickResults = emptyList()
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Text("Track", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "No instant match for \"${quickSearch.trim()}\". Try another name or check Google Finance.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { onOpenUrl("https://www.google.com/finance/quote/${quickSearch.trim().uppercase()}:NSE") }) {
+                                    Text("Google")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -802,7 +969,7 @@ fun WatchlistTab(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            if (items.isEmpty()) "Tap Add to search stocks, ETFs, or mutual funds."
+                            if (items.isEmpty()) "Use the search bar above to find stocks, ETFs, or mutual funds."
                             else "Switch filter above to view all saved items.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -850,16 +1017,21 @@ fun WatchlistTab(
                         val displayName = item.optString("displayName").ifBlank { cleanItemDisplayName(item) }
                         val typeLabel = item.optString("assetLabel").ifBlank { cleanAssetTypeLabel(item) }
                         val isMf = item.optString("assetType", item.optString("asset_type")).equals("MF", true) ||
-                            typeLabel == "Mutual Fund"
+                            symbol.uppercase().startsWith("INF") || typeLabel == "Mutual Fund"
+                        val priority = item.optString("priority", "normal").lowercase()
                         val price = item.optDouble("nav", item.optDouble("price", Double.NaN))
                         val hasLive = if (item.has("hasLivePrice")) item.optBoolean("hasLivePrice", false) else !price.isNaN() && price > 0.0
+                        val chgVal = item.optDouble("change", Double.NaN).takeIf { !it.isNaN() }
                         val chg = item.optDouble("changePct", Double.NaN)
                         val isUp = chg.isNaN() || chg >= 0.0
-                        val trendColor = if (!hasLive) colors.slate else if (isMf) colors.blue else if (isUp) colors.green else colors.red
+                        val trendColor = if (!hasLive) colors.slate else if (isUp) colors.green else colors.red
                         val openUrl = if (isMf) {
                             item.optString("openInCoin").ifBlank { "https://coin.zerodha.com/dashboard/mf/discover" }
                         } else {
                             item.optString("openInKite").ifBlank { "https://kite.zerodha.com/chart/ext/tvc/$exchange/$symbol" }
+                        }
+                        val googleFinanceUrl = item.optString("googleFinanceUrl").ifBlank {
+                            if (!isMf && symbol.isNotBlank()) "https://www.google.com/finance/quote/$symbol:${if (exchange.equals("BSE", true)) "BOM" else "NSE"}" else ""
                         }
                         val triggers = item.optJSONArray("triggers") ?: JSONArray()
                         val triggerLabels = item.optJSONArray("triggerLabels") ?: JSONArray()
@@ -870,6 +1042,9 @@ fun WatchlistTab(
                         }
                         val closes = item.optJSONArray("recentCloses").toDoubleList()
                         val prevClose = item.optDouble("prevClose", Double.NaN).takeIf { !it.isNaN() }
+                        val dayOpen = item.optDouble("dayOpen", Double.NaN).takeIf { !it.isNaN() }
+                        val dayHigh = item.optDouble("dayHigh", Double.NaN).takeIf { !it.isNaN() }
+                        val dayLow = item.optDouble("dayLow", Double.NaN).takeIf { !it.isNaN() }
                         val targetBuy = item.optDouble("targetBuy", item.optDouble("target_buy", Double.NaN)).takeIf { !it.isNaN() }
                         val targetSell = item.optDouble("targetSell", item.optDouble("target_sell", Double.NaN)).takeIf { !it.isNaN() }
                         val low52 = item.optDouble("low52w", Double.NaN).takeIf { !it.isNaN() }
@@ -877,6 +1052,8 @@ fun WatchlistTab(
                         val noteText = item.optString("note").trim()
                         val fundHouse = item.optString("fundHouse").trim()
                         val navDate = item.optString("navDate").trim()
+                        val schemeCode = item.optString("schemeCode").trim()
+                        val mfCategory = item.optString("category").trim()
 
                         Card(
                             modifier = Modifier
@@ -901,7 +1078,7 @@ fun WatchlistTab(
                                                 isUp -> Icons.Rounded.TrendingUp
                                                 else -> Icons.Rounded.TrendingDown
                                             },
-                                            trendColor,
+                                            if (isMf && chg.isNaN()) colors.blue else trendColor,
                                         )
                                         Column {
                                             Text(
@@ -912,7 +1089,17 @@ fun WatchlistTab(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                if (isMf) typeLabel else if (displayName != symbol && symbol.isNotBlank()) "$typeLabel • $symbol" else typeLabel,
+                                                if (isMf) {
+                                                    buildString {
+                                                        append(typeLabel)
+                                                        if (schemeCode.isNotBlank()) append(" • #$schemeCode")
+                                                        else if (fundHouse.isNotBlank()) append(" • ${fundHouse.substringBefore(" Mutual")}")
+                                                    }
+                                                } else if (displayName != symbol && symbol.isNotBlank()) {
+                                                    "$typeLabel • $symbol"
+                                                } else {
+                                                    typeLabel
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -931,7 +1118,7 @@ fun WatchlistTab(
                                             } else {
                                                 StatusPill(item.optString("statusLabel").ifBlank { if (isMf) "NAV pending" else "Price pending" }, colors.slate)
                                             }
-                                            if (hasLive && !chg.isNaN() && !isMf) {
+                                            if (hasLive && !chg.isNaN()) {
                                                 Spacer(Modifier.height(2.dp))
                                                 StatusPill("${if (isUp) "+" else ""}%.2f%%".format(chg), trendColor)
                                             } else if (hasLive && isMf && navDate.isNotBlank()) {
@@ -947,23 +1134,68 @@ fun WatchlistTab(
                                     }
                                 }
 
-                                if (triggerBadgeText.isNotBlank() && !isExpanded) {
-                                    StatusPill(triggerBadgeText, colors.amber)
+                                if ((triggerBadgeText.isNotBlank() || priority == "high") && !isExpanded) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (priority == "high") StatusPill("High Priority", colors.orange)
+                                        if (triggerBadgeText.isNotBlank()) StatusPill(triggerBadgeText, colors.amber)
+                                    }
                                 }
 
                                 AnimatedVisibility(visible = isExpanded) {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         HorizontalDivider()
-                                        if (triggerBadgeText.isNotBlank()) {
-                                            StatusPill(triggerBadgeText, colors.amber)
+                                        if (triggerBadgeText.isNotBlank() || priority == "high") {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                if (priority == "high") StatusPill("High Priority", colors.orange)
+                                                if (triggerBadgeText.isNotBlank()) StatusPill(triggerBadgeText, colors.amber)
+                                            }
                                         }
-                                        if (!isMf) {
-                                            SparklineChart(
-                                                points = closes,
-                                                lineColor = trendColor,
-                                                referenceValue = targetBuy ?: prevClose,
-                                            )
+                                        Text(
+                                            if (isMf) "30-Day NAV Trend" else "1-Month Price Trend",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        SparklineChart(
+                                            points = closes,
+                                            lineColor = if (isMf && chg.isNaN()) colors.blue else trendColor,
+                                            referenceValue = if (isMf) prevClose else (targetBuy ?: prevClose),
+                                        )
+
+                                        if (!isMf && (chgVal != null || prevClose != null || dayOpen != null || dayHigh != null || dayLow != null)) {
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Text(
+                                                        "Today's Performance",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                    )
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                        MetricCell(
+                                                            "Today's Move",
+                                                            when {
+                                                                chgVal != null && !chg.isNaN() -> "${if (isUp) "+" else ""}${formatInr(chgVal)} (${if (isUp) "+" else ""}%.2f%%)".format(chg)
+                                                                !chg.isNaN() -> "${if (isUp) "+" else ""}%.2f%%".format(chg)
+                                                                else -> "—"
+                                                            },
+                                                            valueColor = if (hasLive) trendColor else MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.weight(1f),
+                                                        )
+                                                        MetricCell("Prev Close", prevClose?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                                    }
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                        MetricCell("Open", dayOpen?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                                        MetricCell("Day High / Low", "${dayHigh?.let { formatInr(it, 0) } ?: "—"} / ${dayLow?.let { formatInr(it, 0) } ?: "—"}", modifier = Modifier.weight(1f))
+                                                    }
+                                                }
+                                            }
                                         }
+
                                         if (!price.isNaN() && targetBuy != null && targetSell != null && targetSell > targetBuy) {
                                             RangePositionBar(
                                                 current = price,
@@ -987,7 +1219,19 @@ fun WatchlistTab(
                                         if (isMf) {
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 MetricCell("Fund House", fundHouse.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                                MetricCell("Scheme Code", schemeCode.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                            }
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                MetricCell(
+                                                    "Latest Change",
+                                                    if (chgVal != null && !chg.isNaN()) "${if (isUp) "+" else ""}${formatInr(chgVal)} (${if (isUp) "+" else ""}%.2f%%)".format(chg) else "—",
+                                                    valueColor = if (!chg.isNaN()) trendColor else MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f),
+                                                )
                                                 MetricCell("NAV Date", navDate.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                            }
+                                            if (mfCategory.isNotBlank()) {
+                                                MetricCell("Category", mfCategory, modifier = Modifier.fillMaxWidth())
                                             }
                                         } else {
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1016,16 +1260,22 @@ fun WatchlistTab(
                                         }
 
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.End,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
+                                            if (googleFinanceUrl.isNotBlank()) {
+                                                TextButton(onClick = { onOpenUrl(googleFinanceUrl) }) {
+                                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.padding(horizontal = 3.dp))
+                                                    Text("Google Finance")
+                                                }
+                                            }
                                             TextButton(onClick = { onOpenUrl(openUrl) }) {
                                                 Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.padding(horizontal = 3.dp))
                                                 Text(if (isMf) "Open Coin" else "Open Chart")
                                             }
-                                            Spacer(Modifier.padding(horizontal = 4.dp))
                                             TextButton(onClick = { pendingDeleteSymbol = symbol }) {
                                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove $symbol", modifier = Modifier.size(18.dp), tint = colors.red)
                                                 Spacer(Modifier.padding(horizontal = 2.dp))
@@ -1641,9 +1891,9 @@ fun KiteSyncTab(
                     val sym = h.optString("symbol")
                     val exch = h.optString("exchange", "NSE")
                     val assetType = h.optString("assetType", h.optString("asset_type", "EQ"))
-                    val isMf = assetType.equals("MF", ignoreCase = true) || cleanAssetTypeLabel(h) == "Mutual Fund"
-                    val displayName = cleanItemDisplayName(h)
-                    val typeLabel = cleanAssetTypeLabel(h)
+                    val isMf = assetType.equals("MF", ignoreCase = true) || sym.uppercase().startsWith("INF") || cleanAssetTypeLabel(h) == "Mutual Fund"
+                    val displayName = h.optString("displayName").ifBlank { cleanItemDisplayName(h) }
+                    val typeLabel = h.optString("assetLabel").ifBlank { cleanAssetTypeLabel(h) }
                     val qty = h.optDouble("quantity", 0.0)
                     val avgPrice = h.optDouble("avgPrice", h.optDouble("avg_price", 0.0))
                     val curPrice = h.optDouble("nav", h.optDouble("price", Double.NaN))
@@ -1655,12 +1905,27 @@ fun KiteSyncTab(
                     val isUp = pnl >= 0.0
                     val trendColor = if (!hasLivePrice) colors.slate else if (isUp) colors.green else colors.red
                     val closes = h.optJSONArray("recentCloses").toDoubleList()
+                    val prevClose = h.optDouble("prevClose", Double.NaN).takeIf { !it.isNaN() }
+                    val dayChgVal = h.optDouble("change", Double.NaN).takeIf { !it.isNaN() }
+                    val dayChgPct = h.optDouble("changePct", Double.NaN).takeIf { !it.isNaN() }
+                    val isDayUp = (dayChgPct ?: dayChgVal ?: 0.0) >= 0.0
+                    val dayColor = if (isDayUp) colors.green else colors.red
+                    val dayOpen = h.optDouble("dayOpen", Double.NaN).takeIf { !it.isNaN() }
+                    val dayHigh = h.optDouble("dayHigh", Double.NaN).takeIf { !it.isNaN() }
+                    val dayLow = h.optDouble("dayLow", Double.NaN).takeIf { !it.isNaN() }
                     val low52 = h.optDouble("low52w", Double.NaN).takeIf { !it.isNaN() }
                     val high52 = h.optDouble("high52w", Double.NaN).takeIf { !it.isNaN() }
+                    val folioCount = h.optInt("folioCount", 1)
+                    val fundHouse = h.optString("fundHouse").trim()
+                    val navDate = h.optString("navDate").trim()
+                    val schemeCode = h.optString("schemeCode").trim()
                     val targetUrl = if (isMf) {
                         h.optString("openInCoin").ifBlank { "https://coin.zerodha.com/dashboard/mf/discover" }
                     } else {
                         h.optString("openInKite").ifBlank { "https://kite.zerodha.com/chart/ext/tvc/$exch/$sym" }
+                    }
+                    val googleFinanceUrl = h.optString("googleFinanceUrl").ifBlank {
+                        if (!isMf && sym.isNotBlank()) "https://www.google.com/finance/quote/$sym:${if (exch.equals("BSE", true)) "BOM" else "NSE"}" else ""
                     }
                     val cardKey = "m_${sym}_$exch"
                     val isExpanded = expandedKey == cardKey
@@ -1685,11 +1950,19 @@ fun KiteSyncTab(
                                         maxLines = if (isExpanded) 3 else 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Text(
-                                        "$typeLabel • ${"%.2f".format(qty).trimEnd('0').trimEnd('.')} units",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "$typeLabel • ${"%.2f".format(qty).trimEnd('0').trimEnd('.')} units",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (folioCount > 1) {
+                                            StatusPill("$folioCount folios", colors.blue)
+                                        }
+                                    }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Column(horizontalAlignment = Alignment.End) {
@@ -1711,13 +1984,52 @@ fun KiteSyncTab(
                             AnimatedVisibility(visible = isExpanded) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     HorizontalDivider()
-                                    if (!isMf) {
-                                        SparklineChart(
-                                            points = closes,
-                                            lineColor = trendColor,
-                                            referenceValue = avgPrice.takeIf { it > 0 },
-                                        )
+                                    Text(
+                                        if (isMf) "30-Day NAV Trend" else "1-Month Price Trend",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    SparklineChart(
+                                        points = closes,
+                                        lineColor = if (isMf && dayChgPct == null) colors.blue else trendColor,
+                                        referenceValue = avgPrice.takeIf { it > 0 } ?: prevClose,
+                                    )
+
+                                    if (!isMf && (dayChgVal != null || prevClose != null || dayOpen != null || dayHigh != null || dayLow != null)) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(
+                                                    "Today's Performance",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                    MetricCell(
+                                                        "Today's Move",
+                                                        when {
+                                                            dayChgVal != null && dayChgPct != null -> "${if (isDayUp) "+" else ""}${formatInr(dayChgVal)} (${if (isDayUp) "+" else ""}%.2f%%)".format(dayChgPct)
+                                                            dayChgPct != null -> "${if (isDayUp) "+" else ""}%.2f%%".format(dayChgPct)
+                                                            else -> "—"
+                                                        },
+                                                        valueColor = dayColor,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    MetricCell("Prev Close", prevClose?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                    MetricCell("Open", dayOpen?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                                    MetricCell("Day High / Low", "${dayHigh?.let { formatInr(it, 0) } ?: "—"} / ${dayLow?.let { formatInr(it, 0) } ?: "—"}", modifier = Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
                                     }
+
                                     if (hasLivePrice && low52 != null && high52 != null && high52 > low52) {
                                         RangePositionBar(
                                             current = curPrice,
@@ -1729,26 +2041,53 @@ fun KiteSyncTab(
                                         )
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        MetricCell("Avg. Buy", formatInr(avgPrice), modifier = Modifier.weight(1f))
+                                        MetricCell(if (isMf) "Avg. NAV" else "Avg. Buy", formatInr(avgPrice), modifier = Modifier.weight(1f))
                                         MetricCell(if (isMf) "Latest NAV" else "Current Price", if (hasLivePrice) formatInr(curPrice) else "—", modifier = Modifier.weight(1f))
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         MetricCell("Invested", formatInr(invested, 0), modifier = Modifier.weight(1f))
                                         MetricCell(
-                                            "P&L",
+                                            "Total P&L",
                                             if (hasLivePrice) "${if (isUp) "+" else ""}${formatInr(pnl, 0)}" else "—",
                                             valueColor = trendColor,
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    if (isMf && (fundHouse.isNotBlank() || schemeCode.isNotBlank() || navDate.isNotBlank() || dayChgPct != null)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            MetricCell("Fund House", fundHouse.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                            MetricCell("Scheme Code", schemeCode.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            MetricCell(
+                                                "Latest Change",
+                                                if (dayChgVal != null && dayChgPct != null) "${if (isDayUp) "+" else ""}${formatInr(dayChgVal)} (${if (isDayUp) "+" else ""}%.2f%%)".format(dayChgPct) else "—",
+                                                valueColor = if (dayChgPct != null) dayColor else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            MetricCell("NAV Date", navDate.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (googleFinanceUrl.isNotBlank()) {
+                                            TextButton(onClick = { onOpenUrl(googleFinanceUrl) }) {
+                                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.padding(horizontal = 3.dp))
+                                                Text("Google Finance")
+                                            }
+                                            Spacer(Modifier.padding(horizontal = 2.dp))
+                                        }
                                         OutlinedButton(
                                             onClick = { onOpenUrl(targetUrl) },
                                             shape = RoundedCornerShape(14.dp),
                                         ) {
                                             Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.padding(horizontal = 3.dp))
-                                            Text(if (isMf) "Open Coin" else "Sync to Kite")
+                                            Text(if (isMf) "Open Coin" else "Open in Kite")
                                         }
                                     }
                                 }
