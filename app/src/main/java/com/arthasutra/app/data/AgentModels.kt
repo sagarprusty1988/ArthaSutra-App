@@ -32,6 +32,32 @@ data class SpecialistAgent(
     val lastRunAt: String = "",
 )
 
+data class UsageStatus(
+    val runsToday: Int = 0,
+    val dailyQuotaLimit: Int = 4,
+    val effectiveDailyLimit: Int = 4,
+    val remainingToday: Int = 4,
+    val runsMonth: Int = 0,
+    val monthlyQuotaLimit: Int = 60,
+    val estCostMonthUsd: Double = 0.0,
+    val approvalRequired: Boolean = false,
+    val quotaStatusLabel: String = "",
+)
+
+data class A2ATraceStep(
+    val stage: Int,
+    val agentName: String,
+    val status: String,
+    val summary: String,
+)
+
+data class HitlMessage(
+    val id: String,
+    val role: String,
+    val targetLabel: String,
+    val text: String,
+)
+
 data class GoalModel(
     val id: String,
     val title: String,
@@ -47,7 +73,12 @@ data class GoalModel(
     val intentNotes: String,
     val status: String,
     val progressPct: Double?,
-)
+    val cadence: String = "overnight_daily",
+    val cadenceLabel: String = "Long-Term (Overnight)",
+    val linkedAgents: List<String> = emptyList(),
+) {
+    val isActive: Boolean get() = status.equals("active", ignoreCase = true)
+}
 
 data class ResearchSuggestion(
     val id: String,
@@ -98,6 +129,9 @@ data class AgentHubState(
     val isolationNote: String = "Private to your account only — never shared with other users.",
     val runsToday: Int = 0,
     val maxRunsPerDay: Int = 4,
+    val usage: UsageStatus = UsageStatus(),
+    val a2aSteps: List<A2ATraceStep> = emptyList(),
+    val hitlMessages: List<HitlMessage> = emptyList(),
     val pausedAgents: Set<String> = emptySet(),
     val agents: List<SpecialistAgent> = emptyList(),
     val models: List<ModelOption> = emptyList(),
@@ -111,7 +145,7 @@ data class AgentHubState(
         get() = agents.count { it.enabled && !it.paused }
 
     val anyAgentWorking: Boolean
-        get() = hasKey && enabled && activeAgentCount > 0
+        get() = hasKey && enabled && activeAgentCount > 0 && !usage.approvalRequired
 }
 
 object AgentParsers {
@@ -131,6 +165,10 @@ object AgentParsers {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val linkedArr = o.optJSONArray("linkedAgents")
+            val linkedList = if (linkedArr != null) {
+                (0 until linkedArr.length()).mapNotNull { idx -> linkedArr.optString(idx).takeIf { it.isNotBlank() } }
+            } else emptyList()
             GoalModel(
                 id = optCleanString(o, "id"),
                 title = optCleanString(o, "title"),
@@ -146,6 +184,9 @@ object AgentParsers {
                 intentNotes = optCleanString(o, "intentNotes"),
                 status = optCleanString(o, "status").ifBlank { "active" },
                 progressPct = optNullableDouble(o, "progressPct"),
+                cadence = optCleanString(o, "cadence").ifBlank { "overnight_daily" },
+                cadenceLabel = optCleanString(o, "cadenceLabel").ifBlank { "Long-Term (Overnight)" },
+                linkedAgents = linkedList,
             )
         }
     }
@@ -261,6 +302,47 @@ object AgentParsers {
         val parsedGoals = if (goalsJson != null) parseGoals(goalsJson.optJSONArray("goals")) else previous.goals
         val parsedSuggestions = if (suggestionsJson != null) parseSuggestions(suggestionsJson.optJSONArray("suggestions")) else previous.suggestions
 
+        val usageObj = configJson.optJSONObject("usage")
+        val parsedUsage = if (usageObj != null) {
+            UsageStatus(
+                runsToday = usageObj.optInt("runsToday", 0),
+                dailyQuotaLimit = usageObj.optInt("dailyQuotaLimit", 4),
+                effectiveDailyLimit = usageObj.optInt("effectiveDailyLimit", 4),
+                remainingToday = usageObj.optInt("remainingToday", 4),
+                runsMonth = usageObj.optInt("runsMonth", 0),
+                monthlyQuotaLimit = usageObj.optInt("monthlyQuotaLimit", 60),
+                estCostMonthUsd = usageObj.optDouble("estCostMonthUsd", 0.0),
+                approvalRequired = usageObj.optBoolean("approvalRequired", false),
+                quotaStatusLabel = optCleanString(usageObj, "quotaStatusLabel"),
+            )
+        } else previous.usage
+
+        val traceArr = configJson.optJSONObject("a2aTrace")?.optJSONArray("steps")
+        val parsedTrace = if (traceArr != null) {
+            (0 until traceArr.length()).mapNotNull { idx ->
+                val s = traceArr.optJSONObject(idx) ?: return@mapNotNull null
+                A2ATraceStep(
+                    stage = s.optInt("stage", idx + 1),
+                    agentName = optCleanString(s, "agentName"),
+                    status = optCleanString(s, "status"),
+                    summary = optCleanString(s, "summary"),
+                )
+            }
+        } else previous.a2aSteps
+
+        val hitlArr = configJson.optJSONArray("hitlMessages")
+        val parsedHitl = if (hitlArr != null) {
+            (0 until hitlArr.length()).mapNotNull { idx ->
+                val m = hitlArr.optJSONObject(idx) ?: return@mapNotNull null
+                HitlMessage(
+                    id = optCleanString(m, "id"),
+                    role = optCleanString(m, "role"),
+                    targetLabel = optCleanString(m, "targetLabel"),
+                    text = optCleanString(m, "text"),
+                )
+            }
+        } else previous.hitlMessages
+
         return AgentHubState(
             vaultReady = configJson.optBoolean("vaultReady", previous.vaultReady),
             hasKey = configJson.optBoolean("hasKey", previous.hasKey),
@@ -279,6 +361,9 @@ object AgentParsers {
             isolationNote = optCleanString(configJson, "isolationNote").ifBlank { previous.isolationNote },
             runsToday = configJson.optInt("runsToday", previous.runsToday),
             maxRunsPerDay = configJson.optInt("maxRunsPerDay", previous.maxRunsPerDay),
+            usage = parsedUsage,
+            a2aSteps = parsedTrace,
+            hitlMessages = parsedHitl,
             pausedAgents = pausedSet,
             agents = if (configJson.has("agents")) parseAgents(configJson.optJSONArray("agents")) else previous.agents,
             models = if (configJson.has("models")) parseModels(configJson.optJSONArray("models")) else previous.models,

@@ -90,6 +90,13 @@ import com.arthasutra.app.ui.MarketTab
 import com.arthasutra.app.ui.ProfileTab
 import com.arthasutra.app.ui.ThemeModeSelector
 import com.arthasutra.app.ui.WatchlistTab
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.ui.platform.LocalContext
+import com.arthasutra.app.data.LocalDataCache
+import com.arthasutra.app.ui.SimulationSheet
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -269,6 +276,8 @@ private fun ArthaSutraRoot(
     var connectorPrefix by remember { mutableStateOf(tokenStore.connectorPrefix) }
     var showLoginThemeSheet by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    val dataCache = remember(context) { LocalDataCache(context) }
     var alertsStatus by remember { mutableStateOf(JSONObject()) }
     var aiStatusJson by remember { mutableStateOf(JSONObject()) }
     var refreshingAiSource by remember { mutableStateOf("") }
@@ -281,6 +290,8 @@ private fun ArthaSutraRoot(
     var thesisNotes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var movers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var agentHubState by remember { mutableStateOf(AgentHubState()) }
+    var simulationJson by remember { mutableStateOf(JSONObject()) }
+    var showSimulation by remember { mutableStateOf(false) }
     var isRunningAgent by remember { mutableStateOf(false) }
     var isNotifyingResearch by remember { mutableStateOf(false) }
     var kiteConnected by remember { mutableStateOf(false) }
@@ -288,6 +299,36 @@ private fun ArthaSutraRoot(
     fun toList(arr: JSONArray?): List<JSONObject> {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    }
+
+    fun loadFromCache(uid: String) {
+        val keyUid = uid.ifBlank { "default" }
+        dataCache.getObject(keyUid, "alertsStatus")?.let { alertsStatus = it }
+        dataCache.getObject(keyUid, "aiStatus")?.let { aiStatusJson = it }
+        dataCache.getObject(keyUid, "marketToday")?.let { marketTodayJson = it }
+        dataCache.getObject(keyUid, "memory")?.let { memoryJson = it }
+        dataCache.getArray(keyUid, "watchlist")?.let { watchlistItems = toList(it) }
+        dataCache.getObject(keyUid, "portfolio")?.let {
+            portfolioJson = it
+            kiteConnected = it.optBoolean("kiteConnected", false)
+        }
+        dataCache.getArray(keyUid, "alertHistory")?.let {
+            val parsed = toList(it)
+            alertHistory = parsed
+            unreadAlertCount = parsed.count { a -> !a.optBoolean("isRead", true) }
+        }
+        dataCache.getArray(keyUid, "notes")?.let { thesisNotes = toList(it) }
+        dataCache.getArray(keyUid, "movers")?.let { movers = toList(it) }
+        dataCache.getObject(keyUid, "simulation")?.let { simulationJson = it }
+        val cfgObj = dataCache.getObject(keyUid, "agentCfg")
+        if (cfgObj != null) {
+            agentHubState = AgentParsers.parseHubState(
+                configJson = cfgObj,
+                goalsJson = dataCache.getObject(keyUid, "agentGoals"),
+                suggestionsJson = dataCache.getObject(keyUid, "agentSugs"),
+                previous = agentHubState,
+            )
+        }
     }
 
     suspend fun syncDisclaimerIfNeeded(tok: String) {
@@ -326,54 +367,105 @@ private fun ArthaSutraRoot(
         if (tok.isBlank()) return false
         isRefreshing = true
         return try {
-            syncDisclaimerIfNeeded(tok)
-            syncConnectorLink(tok)
-            val stRes = ArthaSutraApi.getAlertsStatus(tok)
-            if (stRes.ok) {
-                alertsStatus = stRes.json
-                val uid = stRes.json.optString("userId")
-                if (uid.isNotBlank()) {
-                    userId = uid
-                    tokenStore.userId = uid
+            coroutineScope {
+                val dConsent = async { syncDisclaimerIfNeeded(tok) }
+                val dLink = async { syncConnectorLink(tok) }
+                val dSt = async { ArthaSutraApi.getAlertsStatus(tok) }
+                val dAi = async { ArthaSutraApi.getAiStatus(tok) }
+                val dMem = async { ArthaSutraApi.getUserMemory(tok) }
+                val dWl = async { ArthaSutraApi.listWatchlist(tok) }
+                val dPf = async { ArthaSutraApi.getPortfolio(tok) }
+                val dHist = async { ArthaSutraApi.getAlertsHistory(tok) }
+                val dNotes = async { ArthaSutraApi.searchNotes(tok) }
+                val dAn = async { ArthaSutraApi.analyzePortfolio(tok) }
+                val dMkt = async { ArthaSutraApi.getMarketToday(tok) }
+                val dSim = async { ArthaSutraApi.getSimulation(tok) }
+                val dGoals = async { ArthaSutraApi.getGoals(tok) }
+                val dSugs = async { ArthaSutraApi.getSuggestions(tok) }
+                val dCfg = async { ArthaSutraApi.getAgentConfig(tok) }
+
+                dConsent.await()
+                dLink.await()
+                val stRes = dSt.await()
+                val keyUid = stRes.json.optString("userId").ifBlank { userId }.ifBlank { "default" }
+                if (stRes.ok) {
+                    alertsStatus = stRes.json
+                    dataCache.putObject(keyUid, "alertsStatus", stRes.json)
+                    val uid = stRes.json.optString("userId")
+                    if (uid.isNotBlank()) {
+                        userId = uid
+                        tokenStore.userId = uid
+                    }
                 }
+                val aiRes = dAi.await()
+                if (aiRes.ok) {
+                    aiStatusJson = aiRes.json
+                    dataCache.putObject(keyUid, "aiStatus", aiRes.json)
+                }
+                val memRes = dMem.await()
+                if (memRes.ok) {
+                    memoryJson = memRes.json
+                    dataCache.putObject(keyUid, "memory", memRes.json)
+                }
+                val wlRes = dWl.await()
+                if (wlRes.ok) {
+                    val arr = wlRes.json.optJSONArray("items") ?: JSONArray()
+                    watchlistItems = toList(arr)
+                    dataCache.putArray(keyUid, "watchlist", arr)
+                }
+                val pfRes = dPf.await()
+                if (pfRes.ok) {
+                    portfolioJson = pfRes.json
+                    kiteConnected = pfRes.json.optBoolean("kiteConnected", false)
+                    dataCache.putObject(keyUid, "portfolio", pfRes.json)
+                }
+                val histRes = dHist.await()
+                if (histRes.ok) {
+                    val arr = histRes.json.optJSONArray("alerts") ?: JSONArray()
+                    val parsed = toList(arr)
+                    alertHistory = parsed
+                    unreadAlertCount = histRes.json.optInt("unreadCount", parsed.count { !it.optBoolean("isRead", true) })
+                    dataCache.putArray(keyUid, "alertHistory", arr)
+                }
+                val notesRes = dNotes.await()
+                if (notesRes.ok) {
+                    val arr = notesRes.json.optJSONArray("notes") ?: JSONArray()
+                    thesisNotes = toList(arr)
+                    dataCache.putArray(keyUid, "notes", arr)
+                }
+                val anRes = dAn.await()
+                if (anRes.ok) {
+                    val arr = anRes.json.optJSONArray("movers") ?: JSONArray()
+                    movers = toList(arr)
+                    dataCache.putArray(keyUid, "movers", arr)
+                }
+                val mktRes = dMkt.await()
+                if (mktRes.ok) {
+                    marketTodayJson = mktRes.json
+                    dataCache.putObject(keyUid, "marketToday", mktRes.json)
+                }
+                val simRes = dSim.await()
+                if (simRes.ok) {
+                    val simObj = simRes.json.optJSONObject("simulation") ?: JSONObject()
+                    simulationJson = simObj
+                    dataCache.putObject(keyUid, "simulation", simObj)
+                }
+                val goalsRes = dGoals.await()
+                val sugsRes = dSugs.await()
+                val cfgRes = dCfg.await()
+                if (cfgRes.ok || goalsRes.ok || sugsRes.ok) {
+                    if (cfgRes.ok) dataCache.putObject(keyUid, "agentCfg", cfgRes.json)
+                    if (goalsRes.ok) dataCache.putObject(keyUid, "agentGoals", goalsRes.json)
+                    if (sugsRes.ok) dataCache.putObject(keyUid, "agentSugs", sugsRes.json)
+                    agentHubState = AgentParsers.parseHubState(
+                        configJson = if (cfgRes.ok) cfgRes.json else JSONObject(),
+                        goalsJson = if (goalsRes.ok) goalsRes.json else null,
+                        suggestionsJson = if (sugsRes.ok) sugsRes.json else null,
+                        previous = agentHubState,
+                    )
+                }
+                stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok || cfgRes.ok || mktRes.ok
             }
-            val aiRes = ArthaSutraApi.getAiStatus(tok)
-            if (aiRes.ok) aiStatusJson = aiRes.json
-
-            val memRes = ArthaSutraApi.getUserMemory(tok)
-            if (memRes.ok) memoryJson = memRes.json
-
-            val wlRes = ArthaSutraApi.listWatchlist(tok)
-            if (wlRes.ok) watchlistItems = toList(wlRes.json.optJSONArray("items"))
-
-            val pfRes = ArthaSutraApi.getPortfolio(tok)
-            if (pfRes.ok) {
-                portfolioJson = pfRes.json
-                kiteConnected = pfRes.json.optBoolean("kiteConnected", false)
-            }
-
-            val histRes = ArthaSutraApi.getAlertsHistory(tok)
-            if (histRes.ok) {
-                val parsed = toList(histRes.json.optJSONArray("alerts"))
-                alertHistory = parsed
-                unreadAlertCount = histRes.json.optInt("unreadCount", parsed.count { !it.optBoolean("isRead", true) })
-            }
-
-            val notesRes = ArthaSutraApi.searchNotes(tok)
-            if (notesRes.ok) thesisNotes = toList(notesRes.json.optJSONArray("notes"))
-
-            val anRes = ArthaSutraApi.analyzePortfolio(tok)
-            if (anRes.ok) movers = toList(anRes.json.optJSONArray("movers"))
-
-            val mktRes = ArthaSutraApi.getMarketToday(tok)
-            if (mktRes.ok) marketTodayJson = mktRes.json
-
-            val hubRes = AgentRepository.fetchHubState(tok, previous = agentHubState)
-            if (hubRes.ok && hubRes.data != null) {
-                agentHubState = hubRes.data
-            }
-
-            stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok || hubRes.ok || mktRes.ok
         } finally {
             isRefreshing = false
         }
@@ -434,7 +526,10 @@ private fun ArthaSutraRoot(
 
     LaunchedEffect(isLoggedIn) {
         if (isLoggedIn) {
-            refreshAll()
+            loadFromCache(userId)
+            if (!dataCache.hasCache(userId)) {
+                refreshAll()
+            }
         }
     }
 
@@ -477,6 +572,22 @@ private fun ArthaSutraRoot(
                             if (activeOverlay != null) {
                                 IconButton(onClick = { activeOverlay = null }) {
                                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        showSimulation = true
+                                        scope.launch {
+                                            val r = ArthaSutraApi.getSimulation(tokenStore.accessToken)
+                                            if (r.ok) {
+                                                val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                                                simulationJson = simObj
+                                                dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.SportsEsports, contentDescription = "Paper-trade simulator")
                                 }
                             }
                         },
@@ -856,6 +967,27 @@ private fun ArthaSutraRoot(
                                         snackbar.showSnackbar(if (r.ok) r.message else r.error)
                                     }
                                 },
+                                onToggleGoal = { goalId, active, cadence ->
+                                    scope.launch {
+                                        val r = AgentRepository.toggleGoal(tokenStore.accessToken, goalId, active = active, cadence = cadence)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onApproveExtraRuns = { extra ->
+                                    scope.launch {
+                                        val r = AgentRepository.approveUsage(tokenStore.accessToken, extraRuns = extra)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onSendAgentMessage = { target, text, onDone ->
+                                    scope.launch {
+                                        val r = AgentRepository.sendMessage(tokenStore.accessToken, target, text)
+                                        if (r.ok) refreshAll()
+                                        onDone(r.ok, if (r.ok) r.message else r.error)
+                                    }
+                                },
                                 onToggleAllAgents = { enabled ->
                                     scope.launch {
                                         val r = AgentRepository.setMasterEnabled(tokenStore.accessToken, enabled)
@@ -1090,5 +1222,38 @@ private fun ArthaSutraRoot(
                 )
             }
         }
+    }
+
+    if (showSimulation && isLoggedIn) {
+        SimulationSheet(
+            simulationJson = simulationJson,
+            onDismiss = { showSimulation = false },
+            onTrade = { sym, side, qty, px, onDone ->
+                scope.launch {
+                    val r = ArthaSutraApi.placeSimulationTrade(tokenStore.accessToken, sym, side, qty, px)
+                    if (r.ok) {
+                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                        simulationJson = simObj
+                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                        onDone(true, "Virtual ${side.uppercase()} $qty $sym executed!")
+                    } else {
+                        onDone(false, r.error.ifBlank { "Trade failed" })
+                    }
+                }
+            },
+            onReset = { onDone ->
+                scope.launch {
+                    val r = ArthaSutraApi.resetSimulation(tokenStore.accessToken)
+                    if (r.ok) {
+                        val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
+                        simulationJson = simObj
+                        dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
+                        onDone(true, r.json.optString("message").ifBlank { "Reset to ₹10,00,000!" })
+                    } else {
+                        onDone(false, r.error.ifBlank { "Reset failed" })
+                    }
+                }
+            },
+        )
     }
 }

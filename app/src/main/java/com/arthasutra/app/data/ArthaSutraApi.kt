@@ -241,6 +241,45 @@ object ArthaSutraApi {
     suspend fun toggleAgents(token: String, payload: JSONObject) =
         request("/api/agent/toggle", method = "POST", jsonBody = payload, token = token)
 
+    suspend fun toggleGoal(token: String, goalId: String, payload: JSONObject) =
+        request("/api/goals/${URLEncoder.encode(goalId, "UTF-8")}/toggle", method = "POST", jsonBody = payload, token = token)
+
+    suspend fun approveAgentUsage(token: String, extraRuns: Int = 3) =
+        request("/api/agent/usage/approve", method = "POST", jsonBody = JSONObject().put("extraRuns", extraRuns), token = token)
+
+    suspend fun sendAgentMessage(token: String, targetAgent: String, text: String) =
+        request(
+            "/api/agent/message",
+            method = "POST",
+            jsonBody = JSONObject().put("targetAgent", targetAgent).put("text", text),
+            token = token,
+        )
+
+    suspend fun getSimulation(token: String) =
+        request("/api/simulation", token = token)
+
+    suspend fun placeSimulationTrade(
+        token: String,
+        symbol: String,
+        side: String,
+        quantity: Double,
+        price: Double,
+        exchange: String = "NSE",
+        note: String = "",
+    ): ApiResult {
+        val payload = JSONObject()
+            .put("symbol", symbol.trim().uppercase())
+            .put("side", side.trim().lowercase())
+            .put("quantity", quantity)
+            .put("price", price)
+            .put("exchange", exchange.trim().uppercase())
+            .put("note", note.trim())
+        return request("/api/simulation/trade", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun resetSimulation(token: String) =
+        request("/api/simulation/reset", method = "POST", token = token)
+
     suspend fun notifySuggestions(token: String, suggestionId: String = "", includeSaved: Boolean = true): ApiResult {
         val payload = JSONObject()
             .put("suggestionId", suggestionId)

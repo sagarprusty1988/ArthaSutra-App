@@ -148,6 +148,9 @@ fun GoalsTab(
     onSaveAgentConfig: (JSONObject, onDone: (ok: Boolean, message: String) -> Unit) -> Unit,
     onRecheckAgentKey: (onDone: (ok: Boolean, message: String) -> Unit) -> Unit = { cb -> cb(false, "Recheck unavailable") },
     onDeleteAgentKey: () -> Unit,
+    onToggleGoal: (goalId: String, active: Boolean?, cadence: String?) -> Unit = { _, _, _ -> },
+    onApproveExtraRuns: (extraRuns: Int) -> Unit = {},
+    onSendAgentMessage: (targetAgent: String, text: String, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit = { _, _, cb -> cb(false, "Unavailable") },
     onToggleAllAgents: (enabled: Boolean) -> Unit,
     onToggleSingleAgent: (agentId: String, paused: Boolean) -> Unit,
     onRunAgentNow: () -> Unit,
@@ -305,6 +308,27 @@ fun GoalsTab(
                 }
             }
 
+            if (hubState.usage.approvalRequired) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = colors.amber.copy(alpha = 0.16f)),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Free Quota Reached — Approval Needed", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colors.amber)
+                            Text(
+                                "${hubState.usage.runsToday}/${hubState.usage.effectiveDailyLimit} runs used today (${hubState.usage.runsMonth}/${hubState.usage.monthlyQuotaLimit} this month). Agents are paused so you avoid unexpected billing.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Button(onClick = { onApproveExtraRuns(3) }, shape = RoundedCornerShape(12.dp)) {
+                                Text("Approve +3 Extra Runs")
+                            }
+                        }
+                    }
+                }
+            }
+
             if (hubState.lastErrorFriendly.isNotBlank()) {
                 item {
                     Surface(shape = RoundedCornerShape(14.dp), color = colors.red.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
@@ -351,7 +375,12 @@ fun GoalsTab(
                             }
                         }
                         items(hubState.goals, key = { it.id }) { goal ->
-                            GoalCard(goal = goal, onDelete = { pendingDeleteGoalId = goal.id })
+                            GoalCard(
+                                goal = goal,
+                                onToggleActive = { active -> onToggleGoal(goal.id, active, null) },
+                                onToggleCadence = { cad -> onToggleGoal(goal.id, null, cad) },
+                                onDelete = { pendingDeleteGoalId = goal.id },
+                            )
                         }
                     }
 
@@ -478,6 +507,97 @@ fun GoalsTab(
                             },
                             onTogglePause = { onToggleSingleAgent(agent.id, !agent.paused) },
                         )
+                    }
+                    // Usage & Free-Quota Billing Protection Card
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Usage & Quota Guard", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    StatusPill(
+                                        hubState.usage.quotaStatusLabel.ifBlank { "${hubState.usage.remainingToday} left today" },
+                                        if (hubState.usage.approvalRequired) colors.amber else colors.green,
+                                    )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    MetricCell("Today", "${hubState.usage.runsToday}/${hubState.usage.effectiveDailyLimit} runs", modifier = Modifier.weight(1f))
+                                    MetricCell("Month Est.", "$${"%.4f".format(hubState.usage.estCostMonthUsd)}", modifier = Modifier.weight(1f))
+                                }
+                                if (hubState.usage.approvalRequired) {
+                                    Button(onClick = { onApproveExtraRuns(3) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Text("Approve +3 Extra Runs")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // A2A Orchestration Trace
+                    if (hubState.a2aSteps.isNotEmpty()) {
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("A2A Pipeline Trace (Latest Run)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    hubState.a2aSteps.forEach { step ->
+                                        Text(
+                                            "${step.stage}. ${step.agentName} (${step.status}): ${step.summary}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // HITL Agent Communication Box
+                    item {
+                        var hitlText by remember { mutableStateOf("") }
+                        var hitlTarget by remember { mutableStateOf("all") }
+                        var hitlSending by remember { mutableStateOf(false) }
+                        var hitlFeedback by remember { mutableStateOf("") }
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Talk to Live Agents (HITL)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("all" to "All", "goal_planner" to "Goal Planner", "market_watcher" to "Market", "risk_guard" to "Risk").forEach { (k, lbl) ->
+                                        FilterChip(selected = hitlTarget == k, onClick = { hitlTarget = k }, label = { Text(lbl, style = MaterialTheme.typography.labelSmall) })
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = hitlText,
+                                    onValueChange = { hitlText = it },
+                                    placeholder = { Text("e.g. Focus on Nifty ETFs, avoid small caps") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                )
+                                Button(
+                                    onClick = {
+                                        hitlSending = true
+                                        hitlFeedback = ""
+                                        onSendAgentMessage(hitlTarget, hitlText.trim()) { ok, msg ->
+                                            hitlSending = false
+                                            if (ok) hitlText = ""
+                                            hitlFeedback = msg
+                                        }
+                                    },
+                                    enabled = !hitlSending && hitlText.isNotBlank(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(if (hitlSending) "Sending..." else "Send Instruction")
+                                }
+                                if (hitlFeedback.isNotBlank()) {
+                                    Text(hitlFeedback, style = MaterialTheme.typography.labelSmall, color = colors.green)
+                                }
+                                hubState.hitlMessages.takeLast(4).forEach { m ->
+                                    Text(
+                                        "${if (m.role == "user") "You" else m.targetLabel}: ${m.text}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (m.role == "user") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                     item {
                         Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
@@ -1098,6 +1218,16 @@ private fun AgentSetupSheet(
                     }
                 }
             }
+
+            OutlinedTextField(
+                value = modelId,
+                onValueChange = { if (!isBusy) modelId = it.trim() },
+                label = { Text("Model ID (or type any model like gemini-4-helium)") },
+                singleLine = true,
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            )
 
             OutlinedTextField(
                 value = currentDraftKey,

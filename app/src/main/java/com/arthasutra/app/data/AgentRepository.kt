@@ -42,6 +42,38 @@ object AgentRepository {
         else RepoResult(false, error = r.error.ifBlank { "Could not remove goal" })
     }
 
+    suspend fun toggleGoal(
+        token: String,
+        goalId: String,
+        active: Boolean? = null,
+        cadence: String? = null,
+        linkedAgents: List<String>? = null,
+    ): RepoResult<Unit> {
+        val payload = JSONObject()
+        if (active != null) payload.put("active", active)
+        if (cadence != null) payload.put("cadence", cadence)
+        if (linkedAgents != null) {
+            val arr = org.json.JSONArray()
+            linkedAgents.forEach { arr.put(it) }
+            payload.put("linkedAgents", arr)
+        }
+        val r = ArthaSutraApi.toggleGoal(token, goalId, payload)
+        return if (r.ok) RepoResult(true, Unit, message = "Goal updated")
+        else RepoResult(false, error = r.error.ifBlank { "Could not update goal" })
+    }
+
+    suspend fun approveUsage(token: String, extraRuns: Int = 3): RepoResult<Unit> {
+        val r = ArthaSutraApi.approveAgentUsage(token, extraRuns)
+        return if (r.ok) RepoResult(true, Unit, message = r.json.optString("message").ifBlank { "Approved extra runs!" })
+        else RepoResult(false, error = r.error.ifBlank { "Could not approve runs" })
+    }
+
+    suspend fun sendMessage(token: String, targetAgent: String, text: String): RepoResult<Unit> {
+        val r = ArthaSutraApi.sendAgentMessage(token, targetAgent, text)
+        return if (r.ok) RepoResult(true, Unit, message = "Instruction sent to Live Agents")
+        else RepoResult(false, error = r.error.ifBlank { "Could not send message" })
+    }
+
     suspend fun sendFeedback(token: String, suggestionId: String, status: String): RepoResult<Unit> {
         val r = ArthaSutraApi.sendSuggestionFeedback(token, suggestionId, status)
         val msg = if (status == "saved") "Saved — your AI learns from this" else "Dismissed"
