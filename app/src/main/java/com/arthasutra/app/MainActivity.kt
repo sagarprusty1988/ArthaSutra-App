@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Badge
@@ -78,6 +79,7 @@ import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.data.TokenStore
 import com.arthasutra.app.security.AppCheckManager
 import com.arthasutra.app.ui.AiHubTab
+import com.arthasutra.app.ui.GoalsTab
 import com.arthasutra.app.ui.HistoryTab
 import com.arthasutra.app.ui.KiteSyncTab
 import com.arthasutra.app.ui.LoginScreen
@@ -252,7 +254,7 @@ private fun ArthaSutraRoot(
     var isLoading by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var loginStatus by remember { mutableStateOf("") }
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
     var activeOverlay by remember { mutableStateOf<String?>(null) } // "profile" | "notifications" | null
     var userId by remember { mutableStateOf(tokenStore.userId) }
     var developerMode by remember { mutableStateOf(tokenStore.developerMode) }
@@ -272,6 +274,10 @@ private fun ArthaSutraRoot(
     var unreadAlertCount by remember { mutableIntStateOf(0) }
     var thesisNotes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var movers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var goalsList by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var suggestionsList by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var agentConfigJson by remember { mutableStateOf(JSONObject()) }
+    var isRunningAgent by remember { mutableStateOf(false) }
     var kiteConnected by remember { mutableStateOf(false) }
 
     fun toList(arr: JSONArray?): List<JSONObject> {
@@ -354,7 +360,16 @@ private fun ArthaSutraRoot(
             val anRes = ArthaSutraApi.analyzePortfolio(tok)
             if (anRes.ok) movers = toList(anRes.json.optJSONArray("movers"))
 
-            stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok
+            val goalsRes = ArthaSutraApi.getGoals(tok)
+            if (goalsRes.ok) goalsList = toList(goalsRes.json.optJSONArray("goals"))
+
+            val sugRes = ArthaSutraApi.getSuggestions(tok)
+            if (sugRes.ok) suggestionsList = toList(sugRes.json.optJSONArray("suggestions"))
+
+            val agRes = ArthaSutraApi.getAgentConfig(tok)
+            if (agRes.ok) agentConfigJson = agRes.json
+
+            stRes.ok || wlRes.ok || pfRes.ok || aiRes.ok || goalsRes.ok
         } finally {
             isRefreshing = false
         }
@@ -446,7 +461,8 @@ private fun ArthaSutraRoot(
                                     else -> when (pagerState.currentPage) {
                                         0 -> "Talk to AI"
                                         1 -> "Watchlist"
-                                        else -> "Portfolio"
+                                        2 -> "Portfolio"
+                                        else -> "Goals"
                                     }
                                 },
                                 fontWeight = FontWeight.SemiBold,
@@ -538,6 +554,12 @@ private fun ArthaSutraRoot(
                         onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
                         icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = "Portfolio") },
                         label = { Text("Portfolio") },
+                    )
+                    NavigationBarItem(
+                        selected = pagerState.currentPage == 3,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
+                        icon = { Icon(Icons.Rounded.Flag, contentDescription = "Goals") },
+                        label = { Text("Goals") },
                     )
                 }
             }
@@ -722,6 +744,10 @@ private fun ArthaSutraRoot(
                             connectorPrefix = ""
                             aiStatusJson = JSONObject()
                             unreadAlertCount = 0
+                            goalsList = emptyList()
+                            suggestionsList = emptyList()
+                            agentConfigJson = JSONObject()
+                            isRunningAgent = false
                         },
                     )
                     "notifications" -> HistoryTab(
@@ -838,7 +864,7 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenExternal,
                             )
-                            else -> KiteSyncTab(
+                            2 -> KiteSyncTab(
                                 userId = userId,
                                 kiteConnected = kiteConnected,
                                 portfolioJson = portfolioJson,
@@ -858,6 +884,88 @@ private fun ArthaSutraRoot(
                                             snackbar.showSnackbar("Saved $sym")
                                         } else {
                                             snackbar.showSnackbar("Could not save: ${r.error}")
+                                        }
+                                    }
+                                },
+                                onOpenUrl = onOpenExternal,
+                            )
+                            else -> GoalsTab(
+                                goals = goalsList,
+                                suggestions = suggestionsList,
+                                agentConfig = agentConfigJson,
+                                isRefreshing = isRefreshing,
+                                isRunningAgent = isRunningAgent,
+                                onRefresh = { scope.launch { refreshAll() } },
+                                onAddGoal = { payload ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.createGoal(tokenStore.accessToken, payload)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar("Goal saved")
+                                        } else {
+                                            snackbar.showSnackbar("Could not save goal: ${r.error}")
+                                        }
+                                    }
+                                },
+                                onDeleteGoal = { gid ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.deleteGoal(tokenStore.accessToken, gid)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar("Goal removed")
+                                        } else {
+                                            snackbar.showSnackbar("Could not remove: ${r.error}")
+                                        }
+                                    }
+                                },
+                                onSuggestionFeedback = { sid, status ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.sendSuggestionFeedback(tokenStore.accessToken, sid, status)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar(if (status == "saved") "Saved — AI will learn from this" else "Dismissed")
+                                        } else {
+                                            snackbar.showSnackbar("Could not update: ${r.error}")
+                                        }
+                                    }
+                                },
+                                onSaveAgentConfig = { payload, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.saveAgentConfig(tokenStore.accessToken, payload)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar("AI Researcher saved!")
+                                            onDone(true)
+                                        } else {
+                                            snackbar.showSnackbar(r.error.ifBlank { "Could not verify API key" })
+                                            onDone(false)
+                                        }
+                                    }
+                                },
+                                onDeleteAgentKey = {
+                                    scope.launch {
+                                        val r = ArthaSutraApi.deleteAgentKey(tokenStore.accessToken)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            snackbar.showSnackbar("API key removed")
+                                        } else {
+                                            snackbar.showSnackbar("Could not remove key: ${r.error}")
+                                        }
+                                    }
+                                },
+                                onRunAgentNow = {
+                                    scope.launch {
+                                        isRunningAgent = true
+                                        try {
+                                            val r = ArthaSutraApi.runAgentNow(tokenStore.accessToken)
+                                            if (r.ok) {
+                                                refreshAll()
+                                                snackbar.showSnackbar("Fresh research ideas ready!")
+                                            } else {
+                                                snackbar.showSnackbar(r.error.ifBlank { "Could not run right now" })
+                                            }
+                                        } finally {
+                                            isRunningAgent = false
                                         }
                                     }
                                 },

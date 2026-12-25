@@ -189,6 +189,38 @@ object ArthaSutraApi {
     suspend fun getAiStatus(token: String) =
         request("/api/ai/status", token = token)
 
+    suspend fun getGoals(token: String) =
+        request("/api/goals", token = token)
+
+    suspend fun createGoal(token: String, payload: JSONObject) =
+        request("/api/goals", method = "POST", jsonBody = payload, token = token)
+
+    suspend fun deleteGoal(token: String, goalId: String) =
+        request("/api/goals/${URLEncoder.encode(goalId, "UTF-8")}", method = "DELETE", token = token)
+
+    suspend fun getSuggestions(token: String, status: String = "all") =
+        request("/api/suggestions?status=${URLEncoder.encode(status, "UTF-8")}", token = token)
+
+    suspend fun sendSuggestionFeedback(token: String, sugId: String, status: String) =
+        request(
+            "/api/suggestions/${URLEncoder.encode(sugId, "UTF-8")}/feedback",
+            method = "POST",
+            jsonBody = JSONObject().put("status", status),
+            token = token,
+        )
+
+    suspend fun getAgentConfig(token: String) =
+        request("/api/agent/config", token = token)
+
+    suspend fun saveAgentConfig(token: String, payload: JSONObject) =
+        request("/api/agent/config", method = "POST", jsonBody = payload, token = token)
+
+    suspend fun deleteAgentKey(token: String) =
+        request("/api/agent/config/key", method = "DELETE", token = token)
+
+    suspend fun runAgentNow(token: String) =
+        request("/api/agent/run", method = "POST", token = token)
+
     suspend fun listWatchlist(token: String) =
         request("/api/watchlist?includeQuotes=true&showDetails=true", token = token)
 

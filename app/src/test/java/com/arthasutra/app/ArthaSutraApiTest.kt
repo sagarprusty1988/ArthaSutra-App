@@ -276,4 +276,42 @@ class ArthaSutraApiTest {
         val body = JSONObject(rdReq.body.readUtf8())
         assertEquals(2, body.getJSONArray("ids").length())
     }
+
+    @Test
+    fun goalsAndAgentEndpointsUseExpectedMethodsAndPaths() = runTest {
+        repeat(6) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ok":true}"""),
+            )
+        }
+
+        ArthaSutraApi.getGoals("tokG")
+        assertEquals("/api/goals", server.takeRequest().path)
+
+        ArthaSutraApi.createGoal("tokG", JSONObject().put("title", "Retirement"))
+        val cg = server.takeRequest()
+        assertEquals("POST", cg.method)
+        assertEquals("/api/goals", cg.path)
+
+        ArthaSutraApi.deleteGoal("tokG", "goal_1")
+        val dg = server.takeRequest()
+        assertEquals("DELETE", dg.method)
+        assertEquals("/api/goals/goal_1", dg.path)
+
+        ArthaSutraApi.sendSuggestionFeedback("tokG", "sug_1", "saved")
+        val fb = server.takeRequest()
+        assertEquals("POST", fb.method)
+        assertEquals("/api/suggestions/sug_1/feedback", fb.path)
+
+        ArthaSutraApi.getAgentConfig("tokG")
+        assertEquals("/api/agent/config", server.takeRequest().path)
+
+        ArthaSutraApi.runAgentNow("tokG")
+        val rn = server.takeRequest()
+        assertEquals("POST", rn.method)
+        assertEquals("/api/agent/run", rn.path)
+    }
 }
