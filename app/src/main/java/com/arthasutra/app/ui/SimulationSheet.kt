@@ -226,13 +226,14 @@ fun SimulationSheet(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search e.g. HDFC, TCS, Nifty, Flexi Cap...") },
+                placeholder = { Text("Search HDFC, TCS, Nifty, Flexi Cap…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (isSearching) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     else if (searchQuery.isNotBlank()) IconButton(onClick = { searchQuery = ""; searchResults = emptyList() }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") }
                 },
                 singleLine = true,
+                maxLines = 1,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )

@@ -142,6 +142,9 @@ object ArthaSutraApi {
 
     suspend fun getAuthStatus(token: String) = request("/api/auth/status", token = token)
 
+    suspend fun logoutKite(token: String) =
+        request("/api/kite/logout", method = "POST", token = token)
+
     suspend fun getUserMemory(token: String) = request("/api/memory?showDetails=true", token = token)
 
     suspend fun configureAlerts(

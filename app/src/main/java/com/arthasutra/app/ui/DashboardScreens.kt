@@ -797,7 +797,7 @@ fun WatchlistTab(
             OutlinedTextField(
                 value = quickSearch,
                 onValueChange = { quickSearch = it },
-                placeholder = { Text("Search stock, ETF or mutual fund to add...") },
+                placeholder = { Text("Search stock, ETF or mutual fund…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (isSearching) {
@@ -809,6 +809,7 @@ fun WatchlistTab(
                     }
                 },
                 singleLine = true,
+                maxLines = 1,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1702,6 +1703,7 @@ fun KiteSyncTab(
     isRefreshing: Boolean = false,
     onSyncFromKite: () -> Unit,
     onConnectKite: (String) -> Unit,
+    onDisconnectKite: () -> Unit = {},
     onAddHolding: (symbol: String, qty: Double, avgPrice: Double, exchange: String, assetType: String) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
@@ -1715,6 +1717,8 @@ fun KiteSyncTab(
     val kiteSummary = portfolioJson.optJSONObject("kiteSummary")
     val kitePortfolio = portfolioJson.optJSONObject("kitePortfolio")
     val kiteLive = portfolioJson.optJSONObject("kiteLive")
+    val kiteSessionExpired = kiteLive?.optBoolean("sessionExpired", false) == true
+    val kiteErrorMsg = kiteLive?.optString("error").orEmpty()
     val hasDedupedAll = portfolioJson.has("allHoldings") && (portfolioJson.optJSONArray("allHoldings")?.length() ?: 0) >= 0
     val liveEqHoldings = if (hasDedupedAll) emptyList() else {
         extractJsonObjectList(kitePortfolio?.opt("stocks"))
@@ -1780,6 +1784,21 @@ fun KiteSyncTab(
                             }
                         }
 
+                        if (kiteSessionExpired) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.red.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = kiteErrorMsg.ifBlank { "Zerodha Kite session expired. Please reconnect or sign out and link again." },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.red,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+
                         if (kiteConnected && kiteSummary != null) {
                             val tot = kiteSummary.optJSONObject("total") ?: JSONObject()
                             val pnlVal = tot.optDouble("pnl", 0.0)
@@ -1803,10 +1822,42 @@ fun KiteSyncTab(
                                     )
                                 }
                             }
-                            Button(onClick = onSyncFromKite, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                                Icon(Icons.Rounded.Sync, contentDescription = null)
-                                Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text("Sync from Kite")
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = if (kiteSessionExpired) ({ onConnectKite(ArthaSutraApi.kiteConnectUrl(userId)) }) else onSyncFromKite,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (kiteSessionExpired) "Reconnect Kite" else "Sync Kite")
+                                }
+                                OutlinedButton(
+                                    onClick = onDisconnectKite,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    Text("Sign Out Kite", color = colors.red)
+                                }
+                            }
+                        } else if (kiteConnected) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = if (kiteSessionExpired) ({ onConnectKite(ArthaSutraApi.kiteConnectUrl(userId)) }) else onSyncFromKite,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (kiteSessionExpired) "Reconnect Kite" else "Sync Kite")
+                                }
+                                OutlinedButton(
+                                    onClick = onDisconnectKite,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    Text("Sign Out Kite", color = colors.red)
+                                }
                             }
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

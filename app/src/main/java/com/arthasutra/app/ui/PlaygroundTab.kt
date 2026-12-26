@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arthasutra.app.data.ResearchSuggestion
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -73,20 +74,22 @@ import org.json.JSONObject
 /**
  * Full-screen swipeable Playground tab (no popup!).
  * Simple tabular layout with instant + (buy) and - (sell) buttons,
- * user-editable virtual capital, Stock/ETF/MF search, expandable live graphs,
- * and 1-tap Ask Live Agent integration.
+ * user-editable virtual capital, Stock/ETF/MF search, categories,
+ * background Live Agent Recommendations, expandable live graphs,
+ * and 1-tap Ask AI (Gemini / Claude / ChatGPT) integration.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlaygroundTab(
     simulationJson: JSONObject,
+    agentSuggestions: List<ResearchSuggestion> = emptyList(),
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
     onSearchInstruments: suspend (query: String, type: String) -> List<JSONObject> = { _, _ -> emptyList() },
     onSetCapital: (startingCash: Double, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
     onTrade: (SimOrderRequest, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit,
     onReset: (startingCash: Double?, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit,
-    onAskAgent: (summaryPrompt: String) -> Unit = {},
+    onCopyPrompt: (label: String, prompt: String) -> Unit = { _, _ -> },
     onOpenUrl: (String) -> Unit = {},
 ) {
     val colors = semanticColors()
@@ -95,6 +98,8 @@ fun PlaygroundTab(
     var isSearching by remember { mutableStateOf(false) }
     var searchDoneFor by remember { mutableStateOf("") }
     var newOrderMode by remember { mutableStateOf("delivery") } // intraday | delivery | lumpsum
+    var categoryFilter by remember { mutableStateOf("all") } // all | eq | mf | etf | intraday | delivery
+    var showAskAi by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("") }
     var statusIsError by remember { mutableStateOf(false) }
@@ -109,6 +114,31 @@ fun PlaygroundTab(
     val totalRetPct = simulationJson.optDouble("totalReturnPct", 0.0)
     val positionsArr = simulationJson.optJSONArray("positions") ?: JSONArray()
     val pnlColor = if (totalPnl >= 0.0) colors.green else colors.red
+    val allPositions = (0 until positionsArr.length()).mapNotNull { positionsArr.optJSONObject(it) }
+    val filteredPositions = remember(allPositions, categoryFilter) {
+        allPositions.filter { p ->
+            val pType = p.optString("assetType", "EQ").uppercase()
+            val pMode = p.optString("orderMode", "delivery").lowercase()
+            val pSym = p.optString("symbol").uppercase()
+            val pIsMf = pType == "MF" || pSym.startsWith("INF")
+            val pIsEtf = pType == "ETF"
+            when (categoryFilter) {
+                "eq" -> !pIsMf && !pIsEtf
+                "mf" -> pIsMf
+                "etf" -> pIsEtf
+                "intraday" -> pMode == "intraday"
+                "delivery" -> pMode == "delivery" || pMode == "lumpsum"
+                else -> true
+            }
+        }
+    }
+    val askAiPrompt = remember(cash, invested, totalPnl, allPositions) {
+        val syms = allPositions.take(8).mapNotNull { it.optString("symbol").takeIf { s -> s.isNotBlank() } }.joinToString(", ")
+        "Use my ArthaSutra Playground MCP tool (get_simulation_portfolio) and review my dummy portfolio: " +
+            "Cash ${formatInr(cash, 0)}, Invested ${formatInr(invested, 0)}, P&L ${formatInr(totalPnl, 0)}" +
+            (if (syms.isNotBlank()) ", holdings: $syms" else "") +
+            ". Give concise educational risk & diversification feedback."
+    }
 
     LaunchedEffect(searchQuery) {
         val q = searchQuery.trim()
@@ -181,19 +211,41 @@ fun PlaygroundTab(
                             )
                             FilledTonalButton(
                                 onClick = {
-                                    val syms = (0 until minOf(6, positionsArr.length()))
-                                        .mapNotNull { positionsArr.optJSONObject(it)?.optString("symbol")?.takeIf { s -> s.isNotBlank() } }
-                                        .joinToString(", ")
-                                    val prompt = "Review my Playground portfolio: Cash ${formatInr(cash, 0)}, Invested ${formatInr(invested, 0)}, P&L ${formatInr(totalPnl, 0)}" +
-                                        (if (syms.isNotBlank()) ", holdings: $syms" else "") + ". Give concise educational risk & diversification feedback."
-                                    onAskAgent(prompt)
+                                    onCopyPrompt("Playground Prompt", askAiPrompt)
+                                    showAskAi = !showAskAi
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Ask Agent", style = MaterialTheme.typography.labelMedium)
+                                Text("Ask AI", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        AnimatedVisibility(visible = showAskAi) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "Prompt copied! Open your AI app to review or trade via Playground MCP:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(
+                                        "Gemini" to "https://gemini.google.com/app",
+                                        "Claude" to "https://claude.ai/new",
+                                        "ChatGPT" to "https://chatgpt.com/",
+                                    ).forEach { (label, url) ->
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = {
+                                                onCopyPrompt("Playground Prompt", askAiPrompt)
+                                                onOpenUrl(url)
+                                            },
+                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                            leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -218,13 +270,14 @@ fun PlaygroundTab(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search stock, ETF or mutual fund to add...") },
+                        placeholder = { Text("Search stock, ETF or mutual fund…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             if (isSearching) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             else if (searchQuery.isNotBlank()) IconButton(onClick = { searchQuery = ""; searchResults = emptyList() }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") }
                         },
                         singleLine = true,
+                        maxLines = 1,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -322,6 +375,70 @@ fun PlaygroundTab(
                 }
             }
 
+            // 2b. Background Live Agent Recommendations Strip
+            if (agentSuggestions.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Agent Recommendations",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            agentSuggestions.take(6).forEach { sug ->
+                                val symHint = sug.relatedSymbols.firstOrNull().orEmpty()
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                    modifier = Modifier.width(210.dp).clickable {
+                                        if (symHint.isNotBlank()) searchQuery = symHint
+                                    },
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            StatusPill(sug.categoryLabel.ifBlank { "Idea" }, colors.purple)
+                                            if (symHint.isNotBlank()) {
+                                                Text(symHint, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.blue)
+                                            }
+                                        }
+                                        Text(sug.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(sug.summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2c. Category Filter Chips
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        "all" to "All",
+                        "eq" to "Stocks",
+                        "mf" to "Mutual Funds",
+                        "etf" to "ETFs",
+                        "intraday" to "Intraday",
+                        "delivery" to "Delivery",
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = categoryFilter == key,
+                            onClick = { categoryFilter = key },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
+                }
+            }
+
             // 3. Simple Tabular Positions List with inline ( - ) and ( + ) buttons!
             item {
                 Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
@@ -335,16 +452,16 @@ fun PlaygroundTab(
                         }
                         HorizontalDivider()
 
-                        if (positionsArr.length() == 0) {
+                        if (filteredPositions.isEmpty()) {
                             Text(
-                                "Search any stock, ETF, or mutual fund above to start practicing. Use - and + to buy/sell instantly.",
+                                if (allPositions.isEmpty()) "Search any stock, ETF, or mutual fund above to start practicing. Use - and + to buy/sell instantly."
+                                else "No positions in this category yet.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp),
                             )
                         } else {
-                            for (i in 0 until positionsArr.length()) {
-                                val p = positionsArr.optJSONObject(i) ?: continue
+                            filteredPositions.forEach { p ->
                                 val pSym = p.optString("symbol")
                                 val pMode = p.optString("orderMode", "delivery")
                                 val pKey = "${pSym}_$pMode"
