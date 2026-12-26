@@ -85,6 +85,7 @@ import com.arthasutra.app.data.AiConnectorLinks
 import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.data.TokenStore
 import com.arthasutra.app.security.AppCheckManager
+import com.arthasutra.app.ui.AiChatScreen
 import com.arthasutra.app.ui.AiHubTab
 import com.arthasutra.app.ui.GoalsTab
 import com.arthasutra.app.ui.HistoryTab
@@ -273,8 +274,9 @@ private fun ArthaSutraRoot(
     var isLoading by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var loginStatus by remember { mutableStateOf("") }
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
-    var activeOverlay by remember { mutableStateOf<String?>(null) } // "profile" | "notifications" | null
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
+    var activeOverlay by remember { mutableStateOf<String?>(null) } // "profile" | "notifications" | "portfolio" | "ai_setup" | "ai_chat" | null
+    var aiChatInitialPrompt by remember { mutableStateOf("") }
     var userId by remember { mutableStateOf(tokenStore.userId) }
     var developerMode by remember { mutableStateOf(tokenStore.developerMode) }
     var enabledAgents by remember { mutableStateOf(tokenStore.enabledAgents) }
@@ -738,12 +740,13 @@ private fun ArthaSutraRoot(
                                     "profile" -> "Profile & Settings"
                                     "notifications" -> "Notifications & History"
                                     "portfolio" -> "Portfolio (Zerodha)"
+                                    "ai_setup" -> "AI Setup"
+                                    "ai_chat" -> "ArthaSutra AI Chat"
                                     else -> when (pagerState.currentPage) {
                                         0 -> "Goals"
                                         1 -> "Today's Market"
                                         2 -> "Playground"
-                                        3 -> "Watchlist"
-                                        else -> "AI Setup"
+                                        else -> "Watchlist"
                                     }
                                 },
                                 fontWeight = FontWeight.SemiBold,
@@ -785,6 +788,13 @@ private fun ArthaSutraRoot(
                                             contentDescription = "Notifications and history",
                                         )
                                     }
+                                }
+                                IconButton(onClick = { activeOverlay = "ai_setup" }) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        contentDescription = "AI Setup",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                                 Box(
                                     modifier = Modifier
@@ -865,12 +875,6 @@ private fun ArthaSutraRoot(
                         onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
                         icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
                         label = { Text("Watch", maxLines = 1) },
-                    )
-                    NavigationBarItem(
-                        selected = pagerState.currentPage == 4,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
-                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Talk to AI") },
-                        label = { Text("AI", maxLines = 1) },
                     )
                 }
             }
@@ -1057,6 +1061,7 @@ private fun ArthaSutraRoot(
                         onSignOut = {
                             tokenStore.clearSession()
                             activeOverlay = null
+                            aiChatInitialPrompt = ""
                             isLoggedIn = false
                             userId = ""
                             connectorUrl = ""
@@ -1128,9 +1133,184 @@ private fun ArthaSutraRoot(
                         },
                         onOpenUrl = onOpenExternal,
                     )
+                    "ai_chat" -> AiChatScreen(
+                        initialPrompt = aiChatInitialPrompt,
+                        onConsumeInitialPrompt = { aiChatInitialPrompt = "" },
+                        onSendMessage = { prompt ->
+                            val r = ArthaSutraApi.sendAgentMessage(tokenStore.accessToken, "advisor", prompt)
+                            if (r.ok) {
+                                val reply = r.json.optString("reply")
+                                    .ifBlank { r.json.optString("response") }
+                                    .ifBlank { r.json.optString("message") }
+                                    .ifBlank { r.json.optString("text") }
+                                    .ifBlank { "Updated! Ask a follow-up or check your Goals tab." }
+                                true to reply
+                            } else {
+                                false to r.error.ifBlank { "Could not reach AI. Check your API key in AI Setup." }
+                            }
+                        },
+                        onCopyPrompt = { label, text ->
+                            onCopyText(label, text)
+                            scope.launch { snackbar.showSnackbar("Copied $label") }
+                        },
+                        onOpenUrl = onOpenExternal,
+                        onOpenAiSetup = { activeOverlay = "ai_setup" },
+                    )
+                    "ai_setup" -> AiHubTab(
+                        aiStatusJson = aiStatusJson,
+                        connectorUrl = connectorUrl,
+                        connectorPrefix = connectorPrefix,
+                        unreadCount = unreadAlertCount,
+                        recentAlerts = alertHistory,
+                        recentNotes = thesisNotes,
+                        hubState = agentHubState,
+                        investorLevel = investorLevelJson,
+                        investorLevels = investorLevelsList,
+                        isRefreshing = isRefreshing,
+                        isRunningAgent = isRunningAgent,
+                        agentJobRunning = agentJobRunning,
+                        refreshingSource = refreshingAiSource,
+                        onRefresh = { scope.launch { refreshAll() } },
+                        onSelectInvestorLevel = { levelId, onDone ->
+                            scope.launch {
+                                val r = ArthaSutraApi.setInvestorLevel(tokenStore.accessToken, levelId)
+                                if (r.ok) {
+                                    val keyUid = userId.ifBlank { "default" }
+                                    r.json.optJSONObject("level")?.let {
+                                        investorLevelJson = it
+                                        dataCache.putObject(keyUid, "investorLevel", it)
+                                    }
+                                    r.json.optJSONArray("levels")?.let {
+                                        investorLevelsList = toList(it)
+                                        dataCache.putArray(keyUid, "investorLevels", it)
+                                    }
+                                    snackbar.showSnackbar("Level updated to ${r.json.optJSONObject("level")?.optString("name").orEmpty().ifBlank { levelId }}")
+                                    onDone(true, "Updated")
+                                } else {
+                                    snackbar.showSnackbar("Could not update level: ${r.error}")
+                                    onDone(false, r.error)
+                                }
+                            }
+                        },
+                        onSaveAgentConfig = { payload, onDone ->
+                            scope.launch {
+                                val r = AgentRepository.saveConfig(tokenStore.accessToken, payload)
+                                if (r.ok) {
+                                    refreshAll()
+                                    onDone(true, r.message)
+                                } else {
+                                    onDone(false, r.error)
+                                }
+                            }
+                        },
+                        onRecheckAgentKey = { onDone ->
+                            scope.launch {
+                                val r = AgentRepository.recheckKey(tokenStore.accessToken)
+                                refreshAll()
+                                if (r.ok) {
+                                    onDone(true, r.message)
+                                } else {
+                                    onDone(false, r.error)
+                                }
+                            }
+                        },
+                        onDeleteAgentKey = {
+                            scope.launch {
+                                val r = AgentRepository.deleteKey(tokenStore.accessToken)
+                                if (r.ok) refreshAll()
+                                snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                            }
+                        },
+                        onRunAgentNow = {
+                            triggerAsyncAgentRun()
+                        },
+                        onApproveExtraRuns = { extra ->
+                            scope.launch {
+                                val r = AgentRepository.approveUsage(tokenStore.accessToken, extraRuns = extra)
+                                if (r.ok) refreshAll()
+                                snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                            }
+                        },
+                        onRefreshSource = { src ->
+                            scope.launch {
+                                refreshingAiSource = src
+                                try {
+                                    val r = ArthaSutraApi.getAiStatus(tokenStore.accessToken, source = src)
+                                    if (r.ok) {
+                                        val updated = r.json.optJSONArray("sources")?.optJSONObject(0)
+                                        if (updated != null) {
+                                            val nextArr = JSONArray()
+                                            val oldArr = aiStatusJson.optJSONArray("sources") ?: JSONArray()
+                                            var replaced = false
+                                            for (i in 0 until oldArr.length()) {
+                                                val item = oldArr.optJSONObject(i) ?: continue
+                                                if (item.optString("id").equals(src, true)) {
+                                                    nextArr.put(updated)
+                                                    replaced = true
+                                                } else {
+                                                    nextArr.put(item)
+                                                }
+                                            }
+                                            if (!replaced) nextArr.put(updated)
+                                            aiStatusJson = JSONObject(aiStatusJson.toString())
+                                                .put("totalHits", r.json.optInt("totalHits", aiStatusJson.optInt("totalHits", 0)))
+                                                .put("sources", nextArr)
+                                        }
+                                        snackbar.showSnackbar("${src.replaceFirstChar { it.uppercase() }} status refreshed")
+                                    }
+                                } finally {
+                                    refreshingAiSource = ""
+                                }
+                            }
+                        },
+                        onCopyText = { label, text ->
+                            onCopyText(label, text)
+                            scope.launch { snackbar.showSnackbar("Copied $label") }
+                        },
+                        onOpenInAppTab = onOpenCustomTab,
+                        onOpenExternal = onOpenExternal,
+                        onOpenNativeApp = onOpenNativeApp,
+                        onRotateConnectorLink = {
+                            scope.launch {
+                                val r = ArthaSutraApi.rotateConnectorLink(tokenStore.accessToken)
+                                if (r.ok) {
+                                    val fresh = r.json.optString("connectorUrl")
+                                    val pfx = r.json.optString("tokenPrefix")
+                                    if (fresh.isNotBlank()) {
+                                        connectorUrl = fresh
+                                        tokenStore.connectorUrl = fresh
+                                    }
+                                    if (pfx.isNotBlank()) {
+                                        connectorPrefix = pfx
+                                        tokenStore.connectorPrefix = pfx
+                                    }
+                                    snackbar.showSnackbar("New personal link ready")
+                                } else {
+                                    snackbar.showSnackbar("Could not reset link: ${r.error}")
+                                }
+                            }
+                        },
+                        onOpenNotifications = { activeOverlay = "notifications" },
+                        onSendTestAppAlert = {
+                            scope.launch {
+                                val r = ArthaSutraApi.sendAlert(
+                                    token = tokenStore.accessToken,
+                                    subject = "AI Inbox Connected",
+                                    body = "Seamless in-app alerts are live. Findings from Claude, Gemini, or ChatGPT will appear right here.",
+                                    channels = listOf("app"),
+                                )
+                                if (r.ok) {
+                                    refreshAll()
+                                    snackbar.showSnackbar("Delivered to your App Inbox!")
+                                } else {
+                                    snackbar.showSnackbar("Could not send: ${r.error}")
+                                }
+                            }
+                        },
+                    )
                     else -> HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 4,
+                        beyondViewportPageCount = 3,
                     ) { page ->
                         when (page) {
                             0 -> GoalsTab(
@@ -1247,7 +1427,7 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                                 onOpenUrl = onOpenExternal,
-                                onOpenAiSetupTab = { scope.launch { pagerState.animateScrollToPage(4) } },
+                                onOpenAiSetupTab = { activeOverlay = "ai_setup" },
                             )
                             1 -> MarketTab(
                                 marketJson = marketTodayJson,
@@ -1276,7 +1456,11 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                                 onOpenAiSetupTab = {
-                                    scope.launch { pagerState.animateScrollToPage(4) }
+                                    activeOverlay = "ai_setup"
+                                },
+                                onOpenAiChat = { prompt ->
+                                    aiChatInitialPrompt = prompt
+                                    activeOverlay = "ai_chat"
                                 },
                                 onStartGame = { topic, newSession, onDone ->
                                     scope.launch {
@@ -1422,158 +1606,6 @@ private fun ArthaSutraRoot(
                                     if (r.ok) toList(r.json.optJSONArray("results")) else emptyList()
                                 },
                                 onOpenUrl = onOpenExternal,
-                            )
-                            else -> AiHubTab(
-                                aiStatusJson = aiStatusJson,
-                                connectorUrl = connectorUrl,
-                                connectorPrefix = connectorPrefix,
-                                unreadCount = unreadAlertCount,
-                                recentAlerts = alertHistory,
-                                recentNotes = thesisNotes,
-                                hubState = agentHubState,
-                                investorLevel = investorLevelJson,
-                                investorLevels = investorLevelsList,
-                                isRefreshing = isRefreshing,
-                                isRunningAgent = isRunningAgent,
-                                agentJobRunning = agentJobRunning,
-                                refreshingSource = refreshingAiSource,
-                                onRefresh = { scope.launch { refreshAll() } },
-                                onSelectInvestorLevel = { levelId, onDone ->
-                                    scope.launch {
-                                        val r = ArthaSutraApi.setInvestorLevel(tokenStore.accessToken, levelId)
-                                        if (r.ok) {
-                                            val keyUid = userId.ifBlank { "default" }
-                                            r.json.optJSONObject("level")?.let {
-                                                investorLevelJson = it
-                                                dataCache.putObject(keyUid, "investorLevel", it)
-                                            }
-                                            r.json.optJSONArray("levels")?.let {
-                                                investorLevelsList = toList(it)
-                                                dataCache.putArray(keyUid, "investorLevels", it)
-                                            }
-                                            snackbar.showSnackbar("Level updated to ${r.json.optJSONObject("level")?.optString("name").orEmpty().ifBlank { levelId }}")
-                                            onDone(true, "Updated")
-                                        } else {
-                                            snackbar.showSnackbar("Could not update level: ${r.error}")
-                                            onDone(false, r.error)
-                                        }
-                                    }
-                                },
-                                onSaveAgentConfig = { payload, onDone ->
-                                    scope.launch {
-                                        val r = AgentRepository.saveConfig(tokenStore.accessToken, payload)
-                                        if (r.ok) {
-                                            refreshAll()
-                                            onDone(true, r.message)
-                                        } else {
-                                            onDone(false, r.error)
-                                        }
-                                    }
-                                },
-                                onRecheckAgentKey = { onDone ->
-                                    scope.launch {
-                                        val r = AgentRepository.recheckKey(tokenStore.accessToken)
-                                        refreshAll()
-                                        if (r.ok) {
-                                            onDone(true, r.message)
-                                        } else {
-                                            onDone(false, r.error)
-                                        }
-                                    }
-                                },
-                                onDeleteAgentKey = {
-                                    scope.launch {
-                                        val r = AgentRepository.deleteKey(tokenStore.accessToken)
-                                        if (r.ok) refreshAll()
-                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
-                                    }
-                                },
-                                onRunAgentNow = {
-                                    triggerAsyncAgentRun()
-                                },
-                                onApproveExtraRuns = { extra ->
-                                    scope.launch {
-                                        val r = AgentRepository.approveUsage(tokenStore.accessToken, extraRuns = extra)
-                                        if (r.ok) refreshAll()
-                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
-                                    }
-                                },
-                                onRefreshSource = { src ->
-                                    scope.launch {
-                                        refreshingAiSource = src
-                                        try {
-                                            val r = ArthaSutraApi.getAiStatus(tokenStore.accessToken, source = src)
-                                            if (r.ok) {
-                                                val updated = r.json.optJSONArray("sources")?.optJSONObject(0)
-                                                if (updated != null) {
-                                                    val nextArr = JSONArray()
-                                                    val oldArr = aiStatusJson.optJSONArray("sources") ?: JSONArray()
-                                                    var replaced = false
-                                                    for (i in 0 until oldArr.length()) {
-                                                        val item = oldArr.optJSONObject(i) ?: continue
-                                                        if (item.optString("id").equals(src, true)) {
-                                                            nextArr.put(updated)
-                                                            replaced = true
-                                                        } else {
-                                                            nextArr.put(item)
-                                                        }
-                                                    }
-                                                    if (!replaced) nextArr.put(updated)
-                                                    aiStatusJson = JSONObject(aiStatusJson.toString())
-                                                        .put("totalHits", r.json.optInt("totalHits", aiStatusJson.optInt("totalHits", 0)))
-                                                        .put("sources", nextArr)
-                                                }
-                                                snackbar.showSnackbar("${src.replaceFirstChar { it.uppercase() }} status refreshed")
-                                            }
-                                        } finally {
-                                            refreshingAiSource = ""
-                                        }
-                                    }
-                                },
-                                onCopyText = { label, text ->
-                                    onCopyText(label, text)
-                                    scope.launch { snackbar.showSnackbar("Copied $label") }
-                                },
-                                onOpenInAppTab = onOpenCustomTab,
-                                onOpenExternal = onOpenExternal,
-                                onOpenNativeApp = onOpenNativeApp,
-                                onRotateConnectorLink = {
-                                    scope.launch {
-                                        val r = ArthaSutraApi.rotateConnectorLink(tokenStore.accessToken)
-                                        if (r.ok) {
-                                            val fresh = r.json.optString("connectorUrl")
-                                            val pfx = r.json.optString("tokenPrefix")
-                                            if (fresh.isNotBlank()) {
-                                                connectorUrl = fresh
-                                                tokenStore.connectorUrl = fresh
-                                            }
-                                            if (pfx.isNotBlank()) {
-                                                connectorPrefix = pfx
-                                                tokenStore.connectorPrefix = pfx
-                                            }
-                                            snackbar.showSnackbar("New personal link ready")
-                                        } else {
-                                            snackbar.showSnackbar("Could not reset link: ${r.error}")
-                                        }
-                                    }
-                                },
-                                onOpenNotifications = { activeOverlay = "notifications" },
-                                onSendTestAppAlert = {
-                                    scope.launch {
-                                        val r = ArthaSutraApi.sendAlert(
-                                            token = tokenStore.accessToken,
-                                            subject = "AI Inbox Connected",
-                                            body = "Seamless in-app alerts are live. Findings from Claude, Gemini, or ChatGPT will appear right here.",
-                                            channels = listOf("app"),
-                                        )
-                                        if (r.ok) {
-                                            refreshAll()
-                                            snackbar.showSnackbar("Delivered to your App Inbox!")
-                                        } else {
-                                            snackbar.showSnackbar("Could not send: ${r.error}")
-                                        }
-                                    }
-                                },
                             )
                         }
                     }

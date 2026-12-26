@@ -222,6 +222,7 @@ fun PlaygroundTab(
     onAnswerGame: (optionId: String, message: String, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, _, cb -> cb(false, JSONObject(), "Unavailable") },
     onResetGame: (onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { cb -> cb(false, JSONObject(), "Unavailable") },
     onOpenAiSetupTab: () -> Unit = {},
+    onOpenAiChat: (initialPrompt: String) -> Unit = {},
     onSearchInstruments: suspend (query: String, type: String) -> List<JSONObject> = { _, _ -> emptyList() },
     onSetCapital: (startingCash: Double, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
     onTrade: (SimOrderRequest, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit,
@@ -247,6 +248,7 @@ fun PlaygroundTab(
     var categoryFilter by remember { mutableStateOf("all") } // all | eq | mf | etf | intraday | delivery
     var showAskAi by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
+    var busyRowKey by remember { mutableStateOf<String?>(null) }
     var statusMsg by remember { mutableStateOf("") }
     var statusIsError by remember { mutableStateOf(false) }
     var expandedKey by remember { mutableStateOf<String?>(null) }
@@ -1665,9 +1667,49 @@ fun PlaygroundTab(
                                 }
                             }
                             AnimatedVisibility(visible = showAskAi) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onOpenAiChat(askAiPrompt) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Ask AI Chat →", fontWeight = FontWeight.Bold)
+                                    }
                                     Text(
-                                        "Prompt copied! Open your AI app to review or trade via Playground MCP:",
+                                        "Quick MCP sample questions:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        listOf(
+                                            "Suggest a ₹10K test trade for my Playground",
+                                            "Give a crisp 3-line summary of my portfolio risk",
+                                            "Check technicals & trend for HDFCBANK",
+                                        ).forEach { sampleQ ->
+                                            Surface(
+                                                onClick = { onOpenAiChat(sampleQ) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                                                border = BorderStroke(1.dp, tealAccent.copy(alpha = 0.25f)),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    sampleQ,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        "Or open an external AI app (prompt copied):",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -1749,11 +1791,23 @@ fun PlaygroundTab(
                                             }
                                         }
                                         HorizontalDivider()
-                                        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            searchResults.take(8).forEach { r ->
-                                                val rSym = r.optString("symbol")
+                                        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            val uniqueResults = remember(searchResults) {
+                                                val seen = linkedSetOf<String>()
+                                                searchResults.mapNotNull { item ->
+                                                    val iSym = item.optString("symbol").trim()
+                                                    val iExch = item.optString("exchange", "NSE").trim()
+                                                    val iType = item.optString("assetType", if (iExch.equals("AMFI", true)) "MF" else "EQ").uppercase()
+                                                    val iIsMf = iType == "MF" || iExch.equals("AMFI", true)
+                                                    val iScheme = item.optString("schemeCode").trim()
+                                                    val canonKey = if (iIsMf && iScheme.isNotBlank()) "MF:$iScheme" else "${iExch.uppercase()}:${iSym.uppercase()}"
+                                                    if (canonKey == ":" || canonKey == "MF:" || !seen.add(canonKey)) null else canonKey to item
+                                                }.take(8)
+                                            }
+                                            uniqueResults.forEach { (canonKey, r) ->
+                                                val rSym = r.optString("symbol").trim()
                                                 val rName = r.optString("name", rSym).ifBlank { rSym }
-                                                val rExch = r.optString("exchange", "NSE")
+                                                val rExch = r.optString("exchange", "NSE").trim()
                                                 val rType = r.optString("assetType", if (rExch.equals("AMFI", true)) "MF" else "EQ").uppercase()
                                                 val rIsMf = rType == "MF" || rExch.equals("AMFI", true)
                                                 val rIsEtf = rType == "ETF"
@@ -1762,65 +1816,101 @@ fun PlaygroundTab(
                                                     rIsEtf -> tealAccent
                                                     else -> colors.blue
                                                 }
-                                                val rScheme = r.optString("schemeCode")
-                                                val rHouse = r.optString("fundHouse")
+                                                val rScheme = r.optString("schemeCode").trim()
+                                                val rHouse = r.optString("fundHouse").trim()
                                                 val rNav = r.optDouble("nav", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
                                                 val rGf = r.optString("googleFinanceUrl").ifBlank {
                                                     if (!rIsMf && rSym.isNotBlank()) "https://www.google.com/finance/quote/$rSym:${if (rExch.equals("BSE", true)) "BOM" else "NSE"}" else ""
                                                 }
-                                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(rName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                            StatusPill(if (rIsMf) "MF" else rType, rChipColor)
+                                                val isRowBusy = busyRowKey == canonKey
+                                                val resolvedSymbol = if (rIsMf && rSym.isBlank()) rScheme else rSym
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(
+                                                        width = 1.dp,
+                                                        color = if (isRowBusy) rChipColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                                    ),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                            Text(rName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                StatusPill(if (rIsMf) "MF" else if (rIsEtf) "ETF" else "EQ", rChipColor)
+                                                                Text(
+                                                                    if (rIsMf) (if (rNav != null) "NAV ${formatInr(rNav)}" else "#$rScheme") else rSym,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
                                                             Text(
-                                                                if (rIsMf) (if (rNav != null) "NAV ${formatInr(rNav)}" else "#$rScheme") else rSym,
+                                                                canonKey,
                                                                 style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
                                                             )
                                                         }
-                                                    }
-                                                    if (rGf.isNotBlank()) {
-                                                        IconButton(onClick = { onOpenUrl(rGf) }, modifier = Modifier.size(32.dp)) {
-                                                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Google Finance", modifier = Modifier.size(16.dp))
+                                                        if (rGf.isNotBlank()) {
+                                                            IconButton(onClick = { onOpenUrl(rGf) }, modifier = Modifier.size(30.dp)) {
+                                                                Icon(Icons.Rounded.OpenInNew, contentDescription = "Google Finance", modifier = Modifier.size(15.dp))
+                                                            }
+                                                        }
+                                                        Button(
+                                                            onClick = {
+                                                                if (resolvedSymbol.isBlank() || busyRowKey != null) return@Button
+                                                                val mode = if (rIsMf) "lumpsum" else newOrderMode
+                                                                val isLump = mode == "lumpsum"
+                                                                busyRowKey = canonKey
+                                                                statusMsg = ""
+                                                                onTrade(
+                                                                    SimOrderRequest(
+                                                                        symbol = resolvedSymbol,
+                                                                        displayName = rName,
+                                                                        exchange = if (rIsMf) "AMFI" else if (rExch in listOf("NSE", "BSE")) rExch else "NSE",
+                                                                        assetType = if (rIsMf) "MF" else if (rIsEtf) "ETF" else "EQ",
+                                                                        orderMode = mode,
+                                                                        side = "buy",
+                                                                        quantity = if (isLump) 0.0 else 1.0,
+                                                                        amount = if (isLump) 1000.0 else 0.0,
+                                                                        price = rNav ?: 0.0,
+                                                                        schemeCode = rScheme,
+                                                                        fundHouse = rHouse,
+                                                                    ),
+                                                                ) { ok, msg ->
+                                                                    busyRowKey = null
+                                                                    statusIsError = !ok
+                                                                    statusMsg = msg
+                                                                    if (ok) {
+                                                                        searchQuery = ""
+                                                                        searchResults = emptyList()
+                                                                    }
+                                                                }
+                                                            },
+                                                            enabled = resolvedSymbol.isNotBlank() && busyRowKey == null,
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                        ) {
+                                                            if (isRowBusy) {
+                                                                CircularProgressIndicator(
+                                                                    modifier = Modifier.size(14.dp),
+                                                                    strokeWidth = 2.dp,
+                                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                                )
+                                                            } else {
+                                                                Text(if (rIsMf || newOrderMode == "lumpsum") "Buy ₹1K" else "Buy 1", style = MaterialTheme.typography.labelMedium)
+                                                            }
                                                         }
                                                     }
-                                                    Button(
-                                                        onClick = {
-                                                            val mode = if (rIsMf) "lumpsum" else newOrderMode
-                                                            val isLump = mode == "lumpsum"
-                                                            isBusy = true
-                                                            statusMsg = ""
-                                                            onTrade(
-                                                                SimOrderRequest(
-                                                                    symbol = if (rIsMf && rSym.isBlank()) rScheme else rSym,
-                                                                    displayName = rName,
-                                                                    exchange = if (rIsMf) "AMFI" else if (rExch in listOf("NSE", "BSE")) rExch else "NSE",
-                                                                    assetType = if (rIsMf) "MF" else if (rType == "ETF") "ETF" else "EQ",
-                                                                    orderMode = mode,
-                                                                    side = "buy",
-                                                                    quantity = if (isLump) 0.0 else 1.0,
-                                                                    amount = if (isLump) 1000.0 else 0.0,
-                                                                    price = rNav ?: 0.0,
-                                                                    schemeCode = rScheme,
-                                                                    fundHouse = rHouse,
-                                                                ),
-                                                            ) { ok, msg ->
-                                                                isBusy = false
-                                                                statusIsError = !ok
-                                                                statusMsg = msg
-                                                                if (ok) {
-                                                                    searchQuery = ""
-                                                                    searchResults = emptyList()
-                                                                }
-                                                            }
-                                                        },
-                                                        enabled = !isBusy,
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                    ) { Text(if (rIsMf || newOrderMode == "lumpsum") "+ ₹1K" else "+ Buy 1", style = MaterialTheme.typography.labelMedium) }
                                                 }
-                                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                                             }
                                         }
                                     } else {
