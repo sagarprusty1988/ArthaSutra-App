@@ -159,6 +159,7 @@ class MainActivity : ComponentActivity() {
             var themeMode by remember { mutableStateOf(tokenStore.themeMode) }
             var fontSizeMode by remember { mutableStateOf(tokenStore.fontSizeMode) }
             var openLinksInApp by remember { mutableStateOf(tokenStore.openLinksInApp) }
+            var aiVoiceGender by remember { mutableStateOf(tokenStore.aiVoiceGender) }
             val systemDark = isSystemInDarkTheme()
             val useDark = when (themeMode) {
                 TokenStore.THEME_DARK -> true
@@ -215,6 +216,11 @@ class MainActivity : ComponentActivity() {
                         onToggleOpenLinksInApp = { enabled ->
                             openLinksInApp = enabled
                             tokenStore.openLinksInApp = enabled
+                        },
+                        aiVoiceGender = aiVoiceGender,
+                        onAiVoiceGenderChange = { next ->
+                            aiVoiceGender = next
+                            tokenStore.aiVoiceGender = next
                         },
                         pendingOAuthUri = pendingOAuthUri,
                         onClearPendingUri = { pendingOAuthUri = null },
@@ -285,6 +291,8 @@ private fun ArthaSutraRoot(
     onFontSizeModeChange: (String) -> Unit,
     openLinksInApp: Boolean,
     onToggleOpenLinksInApp: (Boolean) -> Unit,
+    aiVoiceGender: String,
+    onAiVoiceGenderChange: (String) -> Unit,
     pendingOAuthUri: Uri?,
     onClearPendingUri: () -> Unit,
     onOpenCustomTab: (String) -> Unit,
@@ -1194,6 +1202,8 @@ private fun ArthaSutraRoot(
                         isRunningAgent = isRunningAgent,
                         agentJobRunning = agentJobRunning,
                         refreshingSource = refreshingAiSource,
+                        aiVoiceGender = aiVoiceGender,
+                        onAiVoiceGenderChange = onAiVoiceGenderChange,
                         onRefresh = { scope.launch { refreshAll() } },
                         onSelectInvestorLevel = { levelId, onDone ->
                             scope.launch {
@@ -1768,6 +1778,7 @@ private fun ArthaSutraRoot(
                                 dailyQuotaLimit = agentHubState.usage.effectiveDailyLimit,
                                 remainingToday = agentHubState.usage.remainingToday,
                                 approvalRequired = agentHubState.usage.approvalRequired,
+                                voiceGender = aiVoiceGender,
                                 onConsumeInitialPrompt = { aiChatInitialPrompt = "" },
                                 onSelectModel = { provider, modelId ->
                                     agentHubState = agentHubState.copy(provider = provider, modelId = modelId)

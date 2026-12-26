@@ -247,6 +247,80 @@ private fun formatModelPillLabel(provider: String, modelId: String, models: List
     return provider.replaceFirstChar { it.uppercase() }.ifBlank { "Model" }
 }
 
+private fun applyTtsVoicePreference(engine: TextToSpeech, voiceGender: String) {
+    val g = voiceGender.trim().lowercase()
+    val targetPitch = when (g) {
+        "female" -> 1.08f
+        "male" -> 0.90f
+        else -> 1.0f
+    }
+    runCatching { engine.setPitch(targetPitch) }
+    runCatching {
+        if (g == "default") {
+            val defaultVoice = engine.defaultVoice
+            if (defaultVoice != null) {
+                engine.voice = defaultVoice
+            } else {
+                val res = engine.setLanguage(Locale("en", "IN"))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale.ENGLISH)
+                }
+            }
+            return@runCatching
+        }
+        val voices = engine.voices?.toList().orEmpty()
+        if (voices.isEmpty()) return@runCatching
+
+        fun matchesGender(name: String, gender: String): Boolean {
+            val n = name.lowercase()
+            return if (gender == "female") {
+                n.contains("female") ||
+                    n.contains("#female") ||
+                    n.contains("woman") ||
+                    n.contains("samantha") ||
+                    n.contains("karen") ||
+                    n.contains("moira") ||
+                    n.contains("tessa") ||
+                    n.contains("en-in-x-ene") ||
+                    n.contains("en-in-x-ena") ||
+                    n.contains("en-in-x-enc") ||
+                    n.contains("en-us-x-tpf") ||
+                    n.contains("en-us-x-sfg") ||
+                    n.contains("en-gb-x-gba") ||
+                    n.contains("en-gb-x-gbc")
+            } else {
+                (n.contains("male") && !n.contains("female")) ||
+                    n.contains("#male") ||
+                    n.contains("man") && !n.contains("woman") ||
+                    n.contains("rishi") ||
+                    n.contains("daniel") ||
+                    n.contains("en-in-x-end") ||
+                    n.contains("en-in-x-enb") ||
+                    n.contains("en-in-x-ene-male") ||
+                    n.contains("en-us-x-tpd") ||
+                    n.contains("en-us-x-iol") ||
+                    n.contains("en-us-x-iom") ||
+                    n.contains("en-gb-x-gbb") ||
+                    n.contains("en-gb-x-gbd")
+            }
+        }
+
+        val englishVoices = voices.filter { v ->
+            v.locale?.language.equals("en", ignoreCase = true)
+        }
+        val pool = englishVoices.ifEmpty { voices }
+        val ranked = pool
+            .filter { matchesGender(it.name.orEmpty(), g) }
+            .sortedWith(
+                compareByDescending<android.speech.tts.Voice> {
+                    it.locale?.country.equals("IN", ignoreCase = true)
+                }.thenByDescending { !it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality },
+            )
+        ranked.firstOrNull()?.let { engine.voice = it }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiChatScreen(
@@ -259,6 +333,7 @@ fun AiChatScreen(
     dailyQuotaLimit: Int = 4,
     remainingToday: Int = 4,
     approvalRequired: Boolean = false,
+    voiceGender: String = "default",
     onConsumeInitialPrompt: () -> Unit = {},
     onSelectModel: (provider: String, modelId: String) -> Unit = { _, _ -> },
     onSendMessage: suspend (prompt: String) -> ChatReplyResult,
@@ -317,6 +392,7 @@ fun AiChatScreen(
                             if (speakingMessageId == utteranceId) speakingMessageId = null
                         }
                     })
+                    applyTtsVoicePreference(t, voiceGender)
                     ttsReady = true
                 }
             }
@@ -333,6 +409,12 @@ fun AiChatScreen(
         }
     }
 
+    LaunchedEffect(ttsReady, voiceGender) {
+        if (ttsReady) {
+            ttsRef.value?.let { applyTtsVoicePreference(it, voiceGender) }
+        }
+    }
+
     fun speakMessage(msg: ChatMessage) {
         val engine = ttsRef.value ?: return
         if (!ttsReady) return
@@ -343,6 +425,7 @@ fun AiChatScreen(
         }
         val cleanText = msg.text.replace(Regex("[*_`#]+"), "").trim()
         if (cleanText.isBlank()) return
+        applyTtsVoicePreference(engine, voiceGender)
         speakingMessageId = msg.id
         engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, msg.id)
     }
@@ -404,8 +487,36 @@ fun AiChatScreen(
                 else -> trimmedReply
             }
             val nextQs = if (result.ok) {
-                result.nextQuestions.map { it.trim() }.filter { it.isNotBlank() }.ifEmpty {
+                val recentUserTexts = messages
+                    .filter { it.isUser }
+                    .takeLast(6)
+                    .map { it.text.trim().lowercase() }
+                    .toSet()
+                val prevAiChips = messages
+                    .lastOrNull { !it.isUser }
+                    ?.nextQuestions
+                    ?.map { it.trim().lowercase() }
+                    ?.toSet()
+                    .orEmpty()
+                val backendQs = result.nextQuestions
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinctBy { it.lowercase() }
+                    .filter { q ->
+                        val ql = q.lowercase()
+                        ql != clean.lowercase() && ql !in recentUserTexts
+                    }
+                if (backendQs.isNotEmpty()) {
+                    val freshBackend = backendQs.filter { it.lowercase() !in prevAiChips }
+                    (freshBackend.ifEmpty { backendQs }).take(3)
+                } else {
                     buildNextQuestions(clean, safeReply)
+                        .distinctBy { it.lowercase() }
+                        .filter { q ->
+                            val ql = q.lowercase()
+                            ql != clean.lowercase() && ql !in recentUserTexts && ql !in prevAiChips
+                        }
+                        .take(3)
                 }
             } else {
                 emptyList()

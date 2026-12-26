@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,6 +39,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,6 +92,8 @@ fun AiHubTab(
     isRunningAgent: Boolean = false,
     agentJobRunning: Boolean = isRunningAgent,
     refreshingSource: String = "",
+    aiVoiceGender: String = "default",
+    onAiVoiceGenderChange: (String) -> Unit = {},
     onRefresh: () -> Unit,
     onRefreshSource: (sourceId: String) -> Unit = { onRefresh() },
     onSelectInvestorLevel: (levelId: String, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
@@ -246,6 +252,54 @@ fun AiHubTab(
                                     }
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1b. AI Voice Gender Selector (Default | Female | Male)
+            item {
+                val voiceOptions = listOf(
+                    "default" to "Default",
+                    "female" to "Female",
+                    "male" to "Male",
+                )
+                val normalizedVoice = aiVoiceGender.trim().lowercase().let {
+                    if (it == "female" || it == "male") it else "default"
+                }
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            IconBadge(Icons.Rounded.VolumeUp, colors.blue)
+                            Column {
+                                Text(
+                                    "AI Voice",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "Voice used when Ask AI reads replies aloud",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            voiceOptions.forEachIndexed { index, (value, label) ->
+                                SegmentedButton(
+                                    selected = normalizedVoice == value,
+                                    onClick = { onAiVoiceGenderChange(value) },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = voiceOptions.size,
+                                    ),
+                                ) {
+                                    Text(label, maxLines = 1)
+                                }
                             }
                         }
                     }

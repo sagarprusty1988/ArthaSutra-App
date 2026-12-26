@@ -82,6 +82,10 @@ class TokenStore(
         get() = prefs.getBoolean(KEY_AI_ONBOARDING_SHOWN, false)
         set(value) = prefs.edit().putBoolean(KEY_AI_ONBOARDING_SHOWN, value).apply()
 
+    var aiVoiceGender: String
+        get() = prefs.getString(KEY_AI_VOICE_GENDER, VOICE_DEFAULT) ?: VOICE_DEFAULT
+        set(value) = prefs.edit().putString(KEY_AI_VOICE_GENDER, value).apply()
+
     fun isLoggedIn(): Boolean = accessToken.isNotBlank()
 
     fun clearSession() {
@@ -112,6 +116,11 @@ class TokenStore(
         private const val KEY_CONNECTOR_URL = "connector_url"
         private const val KEY_CONNECTOR_PREFIX = "connector_prefix"
         private const val KEY_AI_ONBOARDING_SHOWN = "ai_onboarding_shown"
+        private const val KEY_AI_VOICE_GENDER = "ai_voice_gender"
+
+        const val VOICE_DEFAULT = "default"
+        const val VOICE_FEMALE = "female"
+        const val VOICE_MALE = "male"
 
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"
