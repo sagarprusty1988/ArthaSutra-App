@@ -330,6 +330,7 @@ private fun ArthaSutraRoot(
     var investorLevelsList by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var gameStateJson by remember { mutableStateOf(JSONObject()) }
     var simulationJson by remember { mutableStateOf(JSONObject()) }
+    var pendingSimTrades by remember { mutableIntStateOf(0) }
     var showSimulation by remember { mutableStateOf(false) }
     var isRunningAgent by remember { mutableStateOf(false) }
     var agentJobRunning by remember { mutableStateOf(false) }
@@ -1468,12 +1469,20 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenCustomTab,
                             )
-                            0 -> PlaygroundTab(
-                                simulationJson = simulationJson,
-                                agentSuggestions = agentHubState.suggestions,
-                                gameStateJson = gameStateJson,
-                                investorLevelJson = investorLevelJson,
-                                quizStore = quizStore,
+                            0 -> {
+                                val mcpConnected = remember(aiStatusJson) {
+                                    val arr = aiStatusJson.optJSONArray("sources") ?: JSONArray()
+                                    (0 until arr.length()).any { idx ->
+                                        arr.optJSONObject(idx)?.optBoolean("connected", false) == true
+                                    }
+                                }
+                                PlaygroundTab(
+                                    simulationJson = simulationJson,
+                                    agentSuggestions = agentHubState.suggestions,
+                                    gameStateJson = gameStateJson,
+                                    investorLevelJson = investorLevelJson,
+                                    mcpConnected = mcpConnected,
+                                    quizStore = quizStore,
                                 isRefreshing = isRefreshing,
                                 onRefresh = {
                                     scope.launch { refreshPlayground() }
@@ -1562,6 +1571,144 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                                 onTrade = { req, onDone ->
+                                    val keyUid = userId.ifBlank { "default" }
+                                    val prevSim = runCatching { JSONObject(simulationJson.toString()) }.getOrElse { JSONObject() }
+                                    val optSim = runCatching {
+                                        val sim = JSONObject(prevSim.toString())
+                                        val startingCash = sim.optDouble("startingCash", 1_000_000.0)
+                                        var cash = sim.optDouble("cash", startingCash)
+                                        val oldArr = sim.optJSONArray("positions") ?: JSONArray()
+                                        val reqIsMf = req.assetType.equals("MF", true) || req.exchange.equals("AMFI", true)
+                                        val reqExch = req.exchange.ifBlank { if (reqIsMf) "AMFI" else "NSE" }.uppercase()
+                                        val reqSym = req.symbol.trim().uppercase()
+                                        val reqMode = req.orderMode.ifBlank { if (reqIsMf) "lumpsum" else "delivery" }.lowercase()
+                                        val reqScheme = req.schemeCode.trim()
+                                        val reqKey = if (reqIsMf && reqScheme.isNotBlank()) "MF:$reqScheme" else "$reqExch:$reqSym:$reqMode"
+
+                                        fun canonKeyOf(p: JSONObject): String {
+                                            val explicit = p.optString("positionKey").trim()
+                                            if (explicit.isNotBlank()) return explicit
+                                            val pIsMf = p.optString("assetType").equals("MF", true) || p.optString("exchange").equals("AMFI", true)
+                                            val pScheme = p.optString("schemeCode").trim()
+                                            if (pIsMf && pScheme.isNotBlank()) return "MF:$pScheme"
+                                            return "${p.optString("exchange", "NSE").uppercase()}:${p.optString("symbol").trim().uppercase()}:${p.optString("orderMode", "delivery").lowercase()}"
+                                        }
+
+                                        val newArr = JSONArray()
+                                        var matched = false
+                                        val isBuy = req.side.equals("buy", true)
+
+                                        for (i in 0 until oldArr.length()) {
+                                            val p = JSONObject(oldArr.optJSONObject(i)?.toString() ?: "{}")
+                                            if (canonKeyOf(p) == reqKey) {
+                                                matched = true
+                                                val oldQty = p.optDouble("quantity", 0.0)
+                                                val oldAvg = p.optDouble("avgPrice", 0.0)
+                                                val oldLast = p.optDouble("lastPrice", oldAvg)
+                                                val unitPrice = req.price.takeIf { it > 0.0 } ?: oldLast.takeIf { it > 0.0 } ?: oldAvg
+                                                val oldInv = p.optDouble("invested", oldQty * oldAvg)
+                                                val oldVal = p.optDouble("currentValue", oldQty * unitPrice)
+                                                val tradeQty = when {
+                                                    req.quantity > 0.0 -> req.quantity
+                                                    req.amount > 0.0 && unitPrice > 0.0 -> req.amount / unitPrice
+                                                    else -> 0.0
+                                                }
+                                                val tradeAmt = if (req.amount > 0.0) req.amount else tradeQty * unitPrice
+                                                if (isBuy) {
+                                                    val newQty = oldQty + tradeQty
+                                                    val newInv = oldInv + tradeAmt
+                                                    val newAvg = if (newQty > 0.0) newInv / newQty else unitPrice
+                                                    val newVal = newQty * (if (unitPrice > 0.0) unitPrice else newAvg)
+                                                    val newPnl = newVal - newInv
+                                                    val newPnlPct = if (newInv > 0.0) (newPnl / newInv) * 100.0 else 0.0
+                                                    cash = (cash - tradeAmt).coerceAtLeast(0.0)
+                                                    p.put("quantity", newQty)
+                                                    p.put("avgPrice", newAvg)
+                                                    p.put("lastPrice", unitPrice)
+                                                    p.put("invested", newInv)
+                                                    p.put("currentValue", newVal)
+                                                    p.put("pnl", newPnl)
+                                                    p.put("pnlPct", newPnlPct)
+                                                    newArr.put(p)
+                                                } else {
+                                                    val sellQty = tradeQty.coerceAtMost(oldQty)
+                                                    val sellProceeds = if (req.amount > 0.0 && req.quantity <= 0.0) req.amount.coerceAtMost(oldVal) else sellQty * unitPrice
+                                                    val newQty = oldQty - sellQty
+                                                    cash += sellProceeds
+                                                    if (newQty > 0.0001) {
+                                                        val newInv = oldAvg * newQty
+                                                        val newVal = newQty * unitPrice
+                                                        val newPnl = newVal - newInv
+                                                        val newPnlPct = if (newInv > 0.0) (newPnl / newInv) * 100.0 else 0.0
+                                                        p.put("quantity", newQty)
+                                                        p.put("invested", newInv)
+                                                        p.put("currentValue", newVal)
+                                                        p.put("pnl", newPnl)
+                                                        p.put("pnlPct", newPnlPct)
+                                                        newArr.put(p)
+                                                    }
+                                                }
+                                            } else {
+                                                newArr.put(p)
+                                            }
+                                        }
+
+                                        if (!matched && isBuy) {
+                                            val unitPrice = req.price.takeIf { it > 0.0 } ?: 0.0
+                                            val tradeQty = when {
+                                                req.quantity > 0.0 -> req.quantity
+                                                req.amount > 0.0 && unitPrice > 0.0 -> req.amount / unitPrice
+                                                else -> 0.0
+                                            }
+                                            val tradeAmt = if (req.amount > 0.0) req.amount else tradeQty * unitPrice
+                                            if (tradeQty > 0.0) {
+                                                cash = (cash - tradeAmt).coerceAtLeast(0.0)
+                                                val created = JSONObject()
+                                                    .put("positionKey", reqKey)
+                                                    .put("symbol", reqSym)
+                                                    .put("displayName", req.displayName.ifBlank { reqSym })
+                                                    .put("exchange", reqExch)
+                                                    .put("assetType", req.assetType.ifBlank { if (reqIsMf) "MF" else "EQ" }.uppercase())
+                                                    .put("orderMode", reqMode)
+                                                    .put("quantity", tradeQty)
+                                                    .put("avgPrice", if (tradeQty > 0.0) tradeAmt / tradeQty else unitPrice)
+                                                    .put("lastPrice", unitPrice)
+                                                    .put("invested", tradeAmt)
+                                                    .put("currentValue", tradeQty * unitPrice)
+                                                    .put("pnl", (tradeQty * unitPrice) - tradeAmt)
+                                                    .put("pnlPct", 0.0)
+                                                    .put("schemeCode", reqScheme)
+                                                    .put("fundHouse", req.fundHouse)
+                                                newArr.put(created)
+                                            }
+                                        }
+
+                                        var totalInv = 0.0
+                                        var totalPosVal = 0.0
+                                        for (i in 0 until newArr.length()) {
+                                            val p = newArr.optJSONObject(i) ?: continue
+                                            totalInv += p.optDouble("invested", 0.0)
+                                            totalPosVal += p.optDouble("currentValue", 0.0)
+                                        }
+                                        val totalCurVal = cash + totalPosVal
+                                        val totalPnl = totalPosVal - totalInv
+                                        val totalRetPct = if (startingCash > 0.0) ((totalCurVal - startingCash) / startingCash) * 100.0 else 0.0
+                                        sim.put("cash", cash)
+                                        sim.put("positions", newArr)
+                                        sim.put("totalInvested", totalInv)
+                                        sim.put("totalCurrentValue", totalCurVal)
+                                        sim.put("totalPnl", totalPnl)
+                                        sim.put("totalReturnPct", totalRetPct)
+                                        sim
+                                    }.getOrNull()
+
+                                    if (optSim != null) {
+                                        simulationJson = optSim
+                                        dataCache.putObject(keyUid, "simulation", optSim)
+                                    }
+                                    onDone(true, "")
+                                    pendingSimTrades += 1
+
                                     scope.launch {
                                         val r = ArthaSutraApi.placeSimulationTrade(
                                             token = tokenStore.accessToken,
@@ -1577,13 +1724,17 @@ private fun ArthaSutraRoot(
                                             schemeCode = req.schemeCode,
                                             fundHouse = req.fundHouse,
                                         )
+                                        pendingSimTrades = (pendingSimTrades - 1).coerceAtLeast(0)
                                         if (r.ok) {
                                             val simObj = r.json.optJSONObject("simulation") ?: JSONObject()
-                                            simulationJson = simObj
-                                            dataCache.putObject(userId.ifBlank { "default" }, "simulation", simObj)
-                                            onDone(true, "Updated ${req.displayName} (${req.orderMode})!")
+                                            if (pendingSimTrades == 0) {
+                                                simulationJson = simObj
+                                                dataCache.putObject(keyUid, "simulation", simObj)
+                                            }
                                         } else {
-                                            onDone(false, r.error.ifBlank { "Trade failed" })
+                                            simulationJson = prevSim
+                                            dataCache.putObject(keyUid, "simulation", prevSim)
+                                            snackbar.showSnackbar(r.error.ifBlank { "Trade failed — reverted" })
                                         }
                                     }
                                 },
@@ -1606,6 +1757,7 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenExternal,
                             )
+                            }
                             1 -> AiChatScreen(
                                 initialPrompt = aiChatInitialPrompt,
                                 activeProvider = agentHubState.provider,

@@ -97,6 +97,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arthasutra.app.data.AiApp
 import com.arthasutra.app.data.LevelMasteryProgress
 import com.arthasutra.app.data.QuizChapter
 import com.arthasutra.app.data.QuizLibraryStore
@@ -225,6 +226,7 @@ fun PlaygroundTab(
     agentSuggestions: List<ResearchSuggestion> = emptyList(),
     gameStateJson: JSONObject = JSONObject(),
     investorLevelJson: JSONObject = JSONObject(),
+    mcpConnected: Boolean = false,
     quizStore: QuizLibraryStore? = null,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
@@ -700,9 +702,9 @@ fun PlaygroundTab(
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Text(
-                                        text = "$activeEmoji Ch ${activeChapterIdx + 1} • Q $compactQNum/$sessionTotal",
+                                        text = levelName,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -764,9 +766,9 @@ fun PlaygroundTab(
                                         ) {
                                             IconBadge(Icons.Rounded.SportsEsports, indigoAccent)
                                             Column {
-                                                Text("Arena Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                                Text(levelName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                    StatusPill("$levelName • $levelBadge", indigoAccent)
+                                                    StatusPill(levelBadge, indigoAccent)
                                                     if (!aiShowWarning) {
                                                         Surface(
                                                             shape = RoundedCornerShape(50),
@@ -882,12 +884,19 @@ fun PlaygroundTab(
                                                 FilterChip(
                                                     selected = isSelected,
                                                     onClick = { overviewChapter = ch },
+                                                    leadingIcon = if (ch.isComplete) {
+                                                        {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.CheckCircle,
+                                                                contentDescription = "Completed",
+                                                                tint = colors.green,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
+                                                    } else null,
                                                     label = {
                                                         Text(
-                                                            text = buildString {
-                                                                if (ch.isComplete) append("✓ ")
-                                                                append("Ch ${idx + 1}: ${ch.topic}")
-                                                            },
+                                                            text = "Ch ${idx + 1}: ${ch.topic}",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             fontWeight = if (ch.isComplete) FontWeight.Bold else FontWeight.Medium,
                                                             maxLines = 1,
@@ -897,11 +906,13 @@ fun PlaygroundTab(
                                                     border = FilterChipDefaults.filterChipBorder(
                                                         enabled = true,
                                                         selected = isSelected,
-                                                        borderColor = if (ch.isComplete) colors.green.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                                                        borderColor = if (ch.isComplete) colors.green.copy(alpha = 0.70f) else MaterialTheme.colorScheme.outlineVariant,
                                                         selectedBorderColor = if (ch.isComplete) colors.green else indigoAccent,
+                                                        borderWidth = if (ch.isComplete) 1.5.dp else 1.dp,
+                                                        selectedBorderWidth = if (ch.isComplete) 1.5.dp else 1.dp,
                                                     ),
                                                     colors = FilterChipDefaults.filterChipColors(
-                                                        containerColor = if (ch.isComplete) colors.green.copy(alpha = 0.14f) else Color.Transparent,
+                                                        containerColor = if (ch.isComplete) colors.green.copy(alpha = 0.22f) else Color.Transparent,
                                                         labelColor = if (ch.isComplete) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         selectedContainerColor = if (ch.isComplete) colors.green.copy(alpha = 0.22f) else indigoAccent.copy(alpha = 0.18f),
                                                         selectedLabelColor = if (ch.isComplete) colors.green else indigoAccent,
@@ -2192,7 +2203,6 @@ fun PlaygroundTab(
                                 )
                                 FilledTonalButton(
                                     onClick = {
-                                        onCopyPrompt("Playground Prompt", askAiPrompt)
                                         showAskAi = !showAskAi
                                     },
                                     shape = RoundedCornerShape(12.dp),
@@ -2204,57 +2214,116 @@ fun PlaygroundTab(
                                 }
                             }
                             AnimatedVisibility(visible = showAskAi) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .padding(top = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    FilledTonalButton(
-                                        onClick = { onOpenAiChat(askAiPrompt) },
-                                        shape = RoundedCornerShape(50),
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        colors = ButtonDefaults.filledTonalButtonColors(
-                                            containerColor = tealAccent.copy(alpha = 0.18f),
-                                            contentColor = tealAccent,
-                                        ),
-                                        modifier = Modifier.weight(1f).height(38.dp),
-                                    ) {
-                                        Text(
-                                            "Chat",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                    val playgroundPrompts = remember {
+                                        listOf(
+                                            "Review my Playground risk & cash mix",
+                                            "Which pick should I trim or average?",
+                                            "Suggest a Gold/ETF hedge for my portfolio",
+                                            "Compare my top stock vs Nifty 50 ETF",
+                                            "Check trend for my largest holding",
+                                            "Give me a ₹10K balanced test trade idea",
                                         )
                                     }
-                                    listOf(
-                                        "Gemini" to "https://gemini.google.com/app",
-                                        "Claude" to "https://claude.ai/new",
-                                        "ChatGPT" to "https://chatgpt.com/",
-                                    ).forEach { (label, url) ->
-                                        Surface(
-                                            onClick = {
-                                                onCopyPrompt("Playground Prompt", askAiPrompt)
-                                                onOpenUrl(url)
-                                            },
-                                            shape = RoundedCornerShape(50),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                                            border = BorderStroke(1.dp, tealAccent.copy(alpha = 0.28f)),
-                                            modifier = Modifier.weight(1f).height(38.dp),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        playgroundPrompts.forEach { prompt ->
+                                            Surface(
+                                                onClick = { onOpenAiChat(prompt) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                                border = BorderStroke(1.dp, tealAccent.copy(alpha = 0.26f)),
+                                            ) {
                                                 Text(
-                                                    label,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    text = prompt,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                                 )
                                             }
                                         }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { onOpenAiChat(askAiPrompt) },
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = tealAccent.copy(alpha = 0.18f),
+                                                contentColor = tealAccent,
+                                            ),
+                                            modifier = Modifier.weight(1f).height(38.dp),
+                                        ) {
+                                            Text(
+                                                "Ask AI",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        listOf(
+                                            Triple(AiApp.GEMINI, "Gemini", "https://gemini.google.com/app"),
+                                            Triple(AiApp.CLAUDE, "Claude", "https://claude.ai/new"),
+                                            Triple(AiApp.CHATGPT, "ChatGPT", "https://chatgpt.com/"),
+                                        ).forEach { (app, label, url) ->
+                                            Surface(
+                                                onClick = {
+                                                    onCopyPrompt("Playground Prompt", askAiPrompt)
+                                                    onOpenUrl(url)
+                                                },
+                                                shape = RoundedCornerShape(50),
+                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                                border = BorderStroke(1.dp, tealAccent.copy(alpha = 0.28f)),
+                                                modifier = Modifier.weight(1f).height(38.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                ) {
+                                                    AiBrandBadge(app = app, size = 18.dp)
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (!mcpConnected) {
+                                        Text(
+                                            text = "External AI MCP not configured · Set up in AI tab →",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.amber,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onOpenAiSetupTab() }
+                                                .padding(vertical = 2.dp),
+                                        )
                                     }
                                 }
                             }
@@ -2621,11 +2690,9 @@ fun PlaygroundTab(
                                                         .size(28.dp)
                                                         .clip(CircleShape)
                                                         .background(colors.red.copy(alpha = 0.14f))
-                                                        .clickable(enabled = !isBusy) {
+                                                        .clickable {
                                                             val sellStep = if (pQty < 1.0) pQty else 1.0
-                                                            isBusy = true
                                                             onTrade(SimOrderRequest(pSym, pName, pExch, pType, pMode, "sell", sellStep, 0.0, pCur, schemeCodeP, fundHouseP)) { ok, msg ->
-                                                                isBusy = false
                                                                 statusIsError = !ok
                                                                 statusMsg = msg
                                                             }
@@ -2645,11 +2712,9 @@ fun PlaygroundTab(
                                                         .size(28.dp)
                                                         .clip(CircleShape)
                                                         .background(colors.green.copy(alpha = 0.14f))
-                                                        .clickable(enabled = !isBusy) {
+                                                        .clickable {
                                                             val isLump = pIsMf || pMode == "lumpsum"
-                                                            isBusy = true
                                                             onTrade(SimOrderRequest(pSym, pName, pExch, pType, pMode, "buy", if (isLump) 0.0 else 1.0, if (isLump) 1000.0 else 0.0, pCur, schemeCodeP, fundHouseP)) { ok, msg ->
-                                                                isBusy = false
                                                                 statusIsError = !ok
                                                                 statusMsg = msg
                                                             }
