@@ -610,7 +610,7 @@ fun AiChatScreen(
             }
         }
 
-        // Compact Quota Tracker + Over-Billing Stop Warning
+        // Minimal Quota Bar (text shown only when exhausted to warn against over-billing)
         val safeLimit = dailyQuotaLimit.coerceAtLeast(1)
         val safeRemaining = remainingToday.coerceIn(0, safeLimit)
         val quotaExhausted = approvalRequired || safeRemaining == 0
@@ -621,69 +621,50 @@ fun AiChatScreen(
             else -> colors.green
         }
         val quotaProgress = (runsToday.toFloat() / safeLimit.toFloat()).coerceIn(0f, 1f)
-        Surface(
-            onClick = onOpenAiSetup,
-            shape = RoundedCornerShape(14.dp),
-            color = quotaColor.copy(alpha = if (quotaExhausted) 0.14f else 0.08f),
-            border = BorderStroke(1.dp, quotaColor.copy(alpha = if (quotaExhausted) 0.50f else 0.25f)),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 6.dp),
+                .padding(bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Row(
+            LinearProgressIndicator(
+                progress = { quotaProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenAiSetup),
+                color = quotaColor,
+                trackColor = quotaColor.copy(alpha = 0.16f),
+            )
+            if (quotaExhausted) {
+                Surface(
+                    onClick = onOpenAiSetup,
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.red.copy(alpha = 0.12f),
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f),
                     ) {
-                        if (quotaExhausted || quotaLow) {
-                            Icon(
-                                Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = quotaColor,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = colors.red,
+                            modifier = Modifier.size(14.dp),
+                        )
                         Text(
-                            text = when {
-                                quotaExhausted -> "Stop paid AI runs — daily quota reached"
-                                quotaLow -> "1 free AI run left — watch billing"
-                                else -> "AI Quota: $safeRemaining/$safeLimit left today"
-                            },
+                            text = "Quota reached — stop paid runs to avoid extra billing.",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = quotaColor,
+                            color = colors.red,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = if (quotaExhausted) "Manage" else "Chat = Free MCP",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (quotaExhausted) quotaColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { quotaProgress },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
-                    color = quotaColor,
-                    trackColor = quotaColor.copy(alpha = 0.16f),
-                )
-                if (quotaExhausted) {
-                    Text(
-                        text = "Avoid extra billing: keep chatting here (MCP summary mode uses 0 LLM tokens), or tap to review limits in AI Setup.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                    )
                 }
             }
         }
