@@ -26,12 +26,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,11 +43,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Warning
@@ -54,14 +58,20 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,12 +98,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
 private const val CHAT_PREFS_NAME = "arthasutra_chat_history"
 private const val CHAT_PREFS_KEY = "messages_v1"
+private const val CHAT_THREADS_KEY = "threads_v1"
 private const val CHAT_MAX_SAVED_MESSAGES = 40
+private const val CHAT_MAX_SAVED_THREADS = 25
+private const val CHAT_TITLE_MAX_LEN = 48
 
 data class ChatReplyResult(
     val ok: Boolean,
@@ -115,60 +131,164 @@ private data class ChatMessage(
     val timestamp: Long = System.currentTimeMillis(),
 )
 
+private data class ChatThread(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+    val messages: List<ChatMessage>,
+)
+
+private fun makeThreadTitle(messages: List<ChatMessage>): String {
+    val seed = messages.firstOrNull { it.isUser && it.text.isNotBlank() }?.text
+        ?: messages.firstOrNull { it.text.isNotBlank() }?.text
+        ?: "New chat"
+    val clean = seed.trim().replace(Regex("\\s+"), " ")
+    return if (clean.length <= CHAT_TITLE_MAX_LEN) clean else clean.take(CHAT_TITLE_MAX_LEN).trimEnd() + "…"
+}
+
+private fun formatThreadTime(timestamp: Long): String {
+    val now = System.currentTimeMillis()
+    val diffMs = (now - timestamp).coerceAtLeast(0L)
+    val diffMin = diffMs / 60_000L
+    val diffHr = diffMs / 3_600_000L
+    return when {
+        diffMin < 1L -> "Just now"
+        diffMin < 60L -> "${diffMin}m ago"
+        diffHr < 24L -> "${diffHr}h ago"
+        else -> {
+            val calNow = Calendar.getInstance()
+            val calThen = Calendar.getInstance().apply { timeInMillis = timestamp }
+            calNow.add(Calendar.DAY_OF_YEAR, -1)
+            val isYesterday = calNow.get(Calendar.YEAR) == calThen.get(Calendar.YEAR) &&
+                calNow.get(Calendar.DAY_OF_YEAR) == calThen.get(Calendar.DAY_OF_YEAR)
+            if (isYesterday) {
+                "Yesterday"
+            } else {
+                SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestamp))
+            }
+        }
+    }
+}
+
+private fun parseMessagesArray(arr: JSONArray?): List<ChatMessage> {
+    if (arr == null) return emptyList()
+    val out = mutableListOf<ChatMessage>()
+    for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val text = obj.optString("text")
+        if (text.isBlank()) continue
+        val nextArr = obj.optJSONArray("nextQuestions")
+        val nextQs = if (nextArr != null) {
+            (0 until nextArr.length()).mapNotNull { j ->
+                nextArr.optString(j).takeIf { it.isNotBlank() }
+            }
+        } else {
+            emptyList()
+        }
+        out.add(
+            ChatMessage(
+                id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                isUser = obj.optBoolean("isUser", false),
+                text = text,
+                nextQuestions = nextQs,
+                source = obj.optString("source"),
+                modelUsed = obj.optString("modelUsed"),
+                isError = obj.optBoolean("isError", false),
+                isAnimated = false,
+                timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+            ),
+        )
+    }
+    return out.takeLast(CHAT_MAX_SAVED_MESSAGES)
+}
+
+private fun serializeMessagesArray(messages: List<ChatMessage>): JSONArray {
+    val arr = JSONArray()
+    messages.takeLast(CHAT_MAX_SAVED_MESSAGES).forEach { msg ->
+        val obj = JSONObject()
+            .put("id", msg.id)
+            .put("isUser", msg.isUser)
+            .put("text", msg.text)
+            .put("nextQuestions", JSONArray(msg.nextQuestions))
+            .put("source", msg.source)
+            .put("modelUsed", msg.modelUsed)
+            .put("isError", msg.isError)
+            .put("timestamp", msg.timestamp)
+        arr.put(obj)
+    }
+    return arr
+}
+
 private fun loadChatHistory(context: Context): List<ChatMessage> {
     return runCatching {
         val raw = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
             .getString(CHAT_PREFS_KEY, null) ?: return emptyList()
-        val arr = JSONArray(raw)
-        val out = mutableListOf<ChatMessage>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val text = obj.optString("text")
-            if (text.isBlank()) continue
-            val nextArr = obj.optJSONArray("nextQuestions")
-            val nextQs = if (nextArr != null) {
-                (0 until nextArr.length()).mapNotNull { j ->
-                    nextArr.optString(j).takeIf { it.isNotBlank() }
-                }
-            } else {
-                emptyList()
-            }
-            out.add(
-                ChatMessage(
-                    id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
-                    isUser = obj.optBoolean("isUser", false),
-                    text = text,
-                    nextQuestions = nextQs,
-                    source = obj.optString("source"),
-                    modelUsed = obj.optString("modelUsed"),
-                    isError = obj.optBoolean("isError", false),
-                    isAnimated = false,
-                    timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                ),
-            )
-        }
-        out.takeLast(CHAT_MAX_SAVED_MESSAGES)
+        parseMessagesArray(JSONArray(raw))
     }.getOrDefault(emptyList())
 }
 
-private fun saveChatHistory(context: Context, messages: List<ChatMessage>) {
+private fun loadChatThreads(context: Context): List<ChatThread> {
+    return runCatching {
+        val prefs = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains(CHAT_THREADS_KEY)) {
+            val raw = prefs.getString(CHAT_THREADS_KEY, null) ?: return emptyList()
+            val arr = JSONArray(raw)
+            val out = mutableListOf<ChatThread>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val msgs = parseMessagesArray(obj.optJSONArray("messages"))
+                if (msgs.isEmpty()) continue
+                val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
+                val title = obj.optString("title").ifBlank { makeThreadTitle(msgs) }
+                val updatedAt = obj.optLong("updatedAt", msgs.last().timestamp)
+                out.add(
+                    ChatThread(
+                        id = id,
+                        title = title,
+                        updatedAt = updatedAt,
+                        messages = msgs,
+                    ),
+                )
+            }
+            out.sortedByDescending { it.updatedAt }.take(CHAT_MAX_SAVED_THREADS)
+        } else {
+            val legacy = loadChatHistory(context)
+            if (legacy.isNotEmpty()) {
+                val migrated = ChatThread(
+                    id = UUID.randomUUID().toString(),
+                    title = makeThreadTitle(legacy),
+                    updatedAt = legacy.last().timestamp,
+                    messages = legacy,
+                )
+                saveChatThreads(context, listOf(migrated))
+                prefs.edit().remove(CHAT_PREFS_KEY).apply()
+                listOf(migrated)
+            } else {
+                emptyList()
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveChatThreads(context: Context, threads: List<ChatThread>) {
     runCatching {
         val arr = JSONArray()
-        messages.takeLast(CHAT_MAX_SAVED_MESSAGES).forEach { msg ->
-            val obj = JSONObject()
-                .put("id", msg.id)
-                .put("isUser", msg.isUser)
-                .put("text", msg.text)
-                .put("nextQuestions", JSONArray(msg.nextQuestions))
-                .put("source", msg.source)
-                .put("modelUsed", msg.modelUsed)
-                .put("isError", msg.isError)
-                .put("timestamp", msg.timestamp)
-            arr.put(obj)
-        }
+        threads
+            .filter { it.messages.isNotEmpty() }
+            .sortedByDescending { it.updatedAt }
+            .take(CHAT_MAX_SAVED_THREADS)
+            .forEach { thread ->
+                val obj = JSONObject()
+                    .put("id", thread.id)
+                    .put("title", thread.title.ifBlank { makeThreadTitle(thread.messages) })
+                    .put("updatedAt", thread.updatedAt)
+                    .put("messages", serializeMessagesArray(thread.messages))
+                arr.put(obj)
+            }
         context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(CHAT_PREFS_KEY, arr.toString())
+            .putString(CHAT_THREADS_KEY, arr.toString())
+            .remove(CHAT_PREFS_KEY)
             .apply()
     }
 }
@@ -178,6 +298,7 @@ private fun clearChatHistory(context: Context) {
         context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(CHAT_PREFS_KEY)
+            .remove(CHAT_THREADS_KEY)
             .apply()
     }
 }
@@ -321,7 +442,7 @@ private fun applyTtsVoicePreference(engine: TextToSpeech, voiceGender: String) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AiChatScreen(
     initialPrompt: String = "",
@@ -353,16 +474,50 @@ fun AiChatScreen(
     var selectedProvider by remember(activeProvider) { mutableStateOf(activeProvider) }
     var selectedModelId by remember(activeModelId) { mutableStateOf(activeModelId) }
     var showModelMenu by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    val historySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val messages = remember {
-        mutableStateListOf<ChatMessage>().apply {
-            addAll(loadChatHistory(context))
+    val threads = remember {
+        mutableStateListOf<ChatThread>().apply {
+            addAll(loadChatThreads(context))
         }
     }
-    val completedAnimIds = remember { mutableStateMapOf<String, Boolean>() }
+    var activeThreadId by remember {
+        mutableStateOf(threads.firstOrNull()?.id)
+    }
+    val completedAnimIds = remember {
+        mutableStateMapOf<String, Boolean>().apply {
+            threads.firstOrNull()?.messages?.forEach { put(it.id, true) }
+        }
+    }
+    val messages = remember {
+        mutableStateListOf<ChatMessage>().apply {
+            threads.firstOrNull()?.messages?.forEach { add(it.copy(isAnimated = false)) }
+        }
+    }
     var inputText by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("") }
+
+    fun persistActiveThread() {
+        if (messages.isEmpty()) return
+        val threadId = activeThreadId ?: UUID.randomUUID().toString().also { activeThreadId = it }
+        val existingTitle = threads.firstOrNull { it.id == threadId }?.title?.takeIf { it.isNotBlank() }
+        val title = existingTitle ?: makeThreadTitle(messages)
+        val snapshot = messages.takeLast(CHAT_MAX_SAVED_MESSAGES).map { it.copy(isAnimated = false) }
+        val updated = ChatThread(
+            id = threadId,
+            title = title,
+            updatedAt = System.currentTimeMillis(),
+            messages = snapshot,
+        )
+        val nextList = (listOf(updated) + threads.filterNot { it.id == threadId })
+            .sortedByDescending { it.updatedAt }
+            .take(CHAT_MAX_SAVED_THREADS)
+        threads.clear()
+        threads.addAll(nextList)
+        saveChatThreads(context, nextList)
+    }
 
     // Text-to-Speech (TTS) — built-in Android API
     var ttsReady by remember { mutableStateOf(false) }
@@ -435,6 +590,57 @@ fun AiChatScreen(
         speakingMessageId = null
     }
 
+    fun startNewChat() {
+        stopSpeaking()
+        if (messages.isNotEmpty()) {
+            persistActiveThread()
+        }
+        activeThreadId = null
+        completedAnimIds.clear()
+        messages.clear()
+        inputText = ""
+        voiceStatus = ""
+    }
+
+    fun openThread(thread: ChatThread) {
+        stopSpeaking()
+        if (messages.isNotEmpty() && activeThreadId != thread.id) {
+            persistActiveThread()
+        }
+        activeThreadId = thread.id
+        completedAnimIds.clear()
+        messages.clear()
+        val restored = thread.messages.map { it.copy(isAnimated = false) }
+        restored.forEach { completedAnimIds[it.id] = true }
+        messages.addAll(restored)
+        inputText = ""
+        voiceStatus = ""
+        showHistorySheet = false
+    }
+
+    fun deleteThread(threadId: String) {
+        val nextList = threads.filterNot { it.id == threadId }
+        threads.clear()
+        threads.addAll(nextList)
+        saveChatThreads(context, nextList)
+        if (activeThreadId == threadId) {
+            stopSpeaking()
+            activeThreadId = null
+            completedAnimIds.clear()
+            messages.clear()
+        }
+    }
+
+    fun clearAllThreads() {
+        stopSpeaking()
+        threads.clear()
+        clearChatHistory(context)
+        activeThreadId = null
+        completedAnimIds.clear()
+        messages.clear()
+        showHistorySheet = false
+    }
+
     // Speech-to-Text (STT) — built-in Android API
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -474,7 +680,7 @@ fun AiChatScreen(
         inputText = ""
         voiceStatus = ""
         messages.add(ChatMessage(isUser = true, text = clean))
-        saveChatHistory(context, messages)
+        persistActiveThread()
         isSending = true
         scope.launch {
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
@@ -531,7 +737,7 @@ fun AiChatScreen(
                 isAnimated = result.ok,
             )
             messages.add(aiMsg)
-            saveChatHistory(context, messages)
+            persistActiveThread()
             isSending = false
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
             if (result.ok && autoSpeak) {
@@ -552,7 +758,7 @@ fun AiChatScreen(
             .fillMaxSize()
             .imePadding(),
     ) {
-        // Sleek Gemini-style Top Row: Model Picker Pill + Voice / Clear
+        // Sleek Gemini-style Top Row: History + Model Picker Pill + Voice / New Chat
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -560,124 +766,140 @@ fun AiChatScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box {
-                Surface(
-                    onClick = { showModelMenu = true },
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = { showHistorySheet = true },
+                    modifier = Modifier.size(36.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = formatModelPillLabel(selectedProvider, selectedModelId, modelCatalog),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            Icons.Rounded.ExpandMore,
-                            contentDescription = "Switch model",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Icon(
+                        Icons.Rounded.History,
+                        contentDescription = "Chat history",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
-                DropdownMenu(
-                    expanded = showModelMenu,
-                    onDismissRequest = { showModelMenu = false },
-                ) {
-                    modelCatalog.forEach { opt ->
-                        val isActive = opt.modelId.equals(selectedModelId, ignoreCase = true)
-                        val isExhausted = opt.provider.lowercase() in exhaustedProviders
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        if (isExhausted) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.red),
-                                            )
-                                        }
-                                        Text(
-                                            opt.label.ifBlank { opt.modelId },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isExhausted) colors.red else MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        if (isExhausted) {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = colors.red.copy(alpha = 0.14f),
-                                            ) {
-                                                Text(
-                                                    "Quota done",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = colors.red,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                Box {
+                    Surface(
+                        onClick = { showModelMenu = true },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = formatModelPillLabel(selectedProvider, selectedModelId, modelCatalog),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                Icons.Rounded.ExpandMore,
+                                contentDescription = "Switch model",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showModelMenu,
+                        onDismissRequest = { showModelMenu = false },
+                    ) {
+                        modelCatalog.forEach { opt ->
+                            val isActive = opt.modelId.equals(selectedModelId, ignoreCase = true)
+                            val isExhausted = opt.provider.lowercase() in exhaustedProviders
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (isExhausted) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.red),
                                                 )
                                             }
+                                            Text(
+                                                opt.label.ifBlank { opt.modelId },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isExhausted) colors.red else MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            if (isExhausted) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = colors.red.copy(alpha = 0.14f),
+                                                ) {
+                                                    Text(
+                                                        "Quota done",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = colors.red,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                            }
                                         }
+                                        Text(
+                                            opt.providerLabel.ifBlank { opt.provider.replaceFirstChar { it.uppercase() } } +
+                                                if (opt.badge.isNotBlank()) " · ${opt.badge}" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isExhausted) colors.red.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
-                                    Text(
-                                        opt.providerLabel.ifBlank { opt.provider.replaceFirstChar { it.uppercase() } } +
-                                            if (opt.badge.isNotBlank()) " · ${opt.badge}" else "",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isExhausted) colors.red.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            trailingIcon = if (isActive) {
-                                {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = "Selected",
-                                        tint = accent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            } else {
-                                null
+                                },
+                                trailingIcon = if (isActive) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    selectedProvider = opt.provider
+                                    selectedModelId = opt.modelId
+                                    showModelMenu = false
+                                    onSelectModel(opt.provider, opt.modelId)
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Manage API Keys…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             },
                             onClick = {
-                                selectedProvider = opt.provider
-                                selectedModelId = opt.modelId
                                 showModelMenu = false
-                                onSelectModel(opt.provider, opt.modelId)
+                                onOpenAiSetup()
                             },
                         )
                     }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "Manage API Keys…",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        },
-                        onClick = {
-                            showModelMenu = false
-                            onOpenAiSetup()
-                        },
-                    )
                 }
             }
 
@@ -702,19 +924,14 @@ fun AiChatScreen(
                 }
                 if (messages.isNotEmpty()) {
                     IconButton(
-                        onClick = {
-                            stopSpeaking()
-                            clearChatHistory(context)
-                            completedAnimIds.clear()
-                            messages.clear()
-                        },
+                        onClick = { startNewChat() },
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.DeleteOutline,
-                            contentDescription = "Clear chat",
+                            Icons.Rounded.Add,
+                            contentDescription = "New chat",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(21.dp),
                         )
                     }
                 }
@@ -994,6 +1211,163 @@ fun AiChatScreen(
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        if (showHistorySheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showHistorySheet = false },
+                sheetState = historySheetState,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "Chat History",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accent.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    text = "${threads.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            showHistorySheet = false
+                            startNewChat()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("New Chat", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    if (threads.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "No saved chats yet. Start asking anything!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else {
+                        val sortedThreads = threads.sortedByDescending { it.updatedAt }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 380.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(sortedThreads, key = { it.id }) { thread ->
+                                val isActiveThread = thread.id == activeThreadId
+                                val msgCount = thread.messages.size
+                                val msgLabel = if (msgCount == 1) "1 message" else "$msgCount messages"
+                                Surface(
+                                    onClick = { openThread(thread) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isActiveThread) {
+                                        accent.copy(alpha = 0.12f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = thread.title.ifBlank { makeThreadTitle(thread.messages) },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isActiveThread) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "$msgLabel · ${formatThreadTime(thread.updatedAt)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { deleteThread(thread.id) },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Delete chat",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextButton(onClick = { clearAllThreads() }) {
+                                Text(
+                                    "Clear all history",
+                                    color = colors.red,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
