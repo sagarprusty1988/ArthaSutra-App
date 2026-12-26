@@ -159,10 +159,20 @@ fun AiSetupSheet(
             Spacer(Modifier.height(2.dp))
 
             // Primary CTA (opens inside integrated Chrome Custom Tab!)
-            if (app == AiApp.CLAUDE) {
+            if (!hasPersonal) {
+                Button(
+                    onClick = onRotateLink,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    Text("Generate My Unique Token & Link", fontWeight = FontWeight.SemiBold)
+                }
+            } else if (app == AiApp.CLAUDE) {
                 Button(
                     onClick = {
-                        onCopyLink("Claude link", activeUrl)
+                        onCopyLink("Claude personal link", activeUrl)
                         onOpenUrl(AiConnectorLinks.claudePrefilledUrl(activeUrl))
                     },
                     shape = RoundedCornerShape(16.dp),
@@ -170,12 +180,12 @@ fun AiSetupSheet(
                 ) {
                     Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.padding(horizontal = 4.dp))
-                    Text("Add to Claude (Pre-filled)", fontWeight = FontWeight.SemiBold)
+                    Text("Add to Claude (Token Pre-filled)", fontWeight = FontWeight.SemiBold)
                 }
             } else {
                 Button(
                     onClick = {
-                        onCopyLink("${app.displayName} link", activeUrl)
+                        onCopyLink("${app.displayName} personal link", activeUrl)
                         onOpenUrl(app.setupUrl)
                     },
                     shape = RoundedCornerShape(16.dp),
@@ -187,19 +197,37 @@ fun AiSetupSheet(
                 }
             }
 
+            if (hasPersonal) {
+                val bearerToken = personalConnectorUrl.substringAfterLast("/").substringBefore("?")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onCopyLink("${app.displayName} link", activeUrl) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(46.dp),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.padding(horizontal = 3.dp))
+                        Text("Copy Link")
+                    }
+                    OutlinedButton(
+                        onClick = { onCopyLink("Bearer token", bearerToken) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(46.dp),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.padding(horizontal = 3.dp))
+                        Text("Copy Token")
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
-                    onClick = { onCopyLink("${app.displayName} link", activeUrl) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(46.dp),
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.padding(horizontal = 3.dp))
-                    Text("Copy Only")
-                }
                 OutlinedButton(
                     onClick = { onOpenNativeApp(app.packageName, app.playStoreUrl) },
                     shape = RoundedCornerShape(14.dp),
