@@ -1379,7 +1379,13 @@ fun PlaygroundTab(
                             border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.22f)),
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("5-Question Market Quiz • Zero Gyaan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                val activeCh = chapters.getOrNull(activeChapterIdx)
+                        Text(
+                            if (activeCh != null) "${activeCh.emoji} Ch ${activeChapterIdx + 1}: ${activeCh.topic}"
+                            else "Ready to Start",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
                                 Text(
                                     "You get 2 attempts per question. Dodge traps, rack up your streak, and unlock a personalized Playground Mission after Q5!",
                                     style = MaterialTheme.typography.bodySmall,
@@ -2943,11 +2949,15 @@ fun PlaygroundTab(
                         val firstChapterTopic = resolvedQuizStore.getChapters(activeLevelId).firstOrNull()?.topic.orEmpty()
                         selectedChapterTopic = firstChapterTopic
                         sessionMasteryBefore = resolvedQuizStore.getLevelMastery(activeLevelId)
-                        localSessionQueue = emptyList()
-                        localSessionIndex = 0
-                        applyNewScenario(null, clearSession = true)
                         gameInputText = ""
                         onSyncGameProgress()
+                        if (firstChapterTopic.isNotBlank()) {
+                            startLocalSession(newSession = true, chapterOverride = firstChapterTopic)
+                        } else {
+                            localSessionQueue = emptyList()
+                            localSessionIndex = 0
+                            applyNewScenario(null, clearSession = true)
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.red),
                 ) { Text("Restart Level") }
