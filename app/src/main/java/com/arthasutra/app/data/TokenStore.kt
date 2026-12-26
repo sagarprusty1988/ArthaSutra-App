@@ -50,6 +50,10 @@ class TokenStore(
         get() = prefs.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value).apply()
 
+    var fontSizeMode: String
+        get() = prefs.getString(KEY_FONT_SIZE_MODE, FONT_MEDIUM) ?: FONT_MEDIUM
+        set(value) = prefs.edit().putString(KEY_FONT_SIZE_MODE, value).apply()
+
     var openLinksInApp: Boolean
         get() = prefs.getBoolean(KEY_OPEN_IN_APP, true)
         set(value) = prefs.edit().putBoolean(KEY_OPEN_IN_APP, value).apply()
@@ -96,6 +100,7 @@ class TokenStore(
         private const val KEY_ENABLED_AGENTS = "enabled_agents"
         private const val KEY_DEV_MODE = "developer_mode"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_FONT_SIZE_MODE = "font_size_mode"
         private const val KEY_OPEN_IN_APP = "open_links_in_app"
         private const val KEY_DISCLAIMER_ACCEPTED = "disclaimer_accepted"
         private const val KEY_DISCLAIMER_AT = "disclaimer_accepted_at"
@@ -106,6 +111,10 @@ class TokenStore(
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
+
+        const val FONT_SMALL = "small"
+        const val FONT_MEDIUM = "medium"
+        const val FONT_LARGE = "large"
 
         val DEFAULT_AGENTS = setOf(
             "market",

@@ -76,6 +76,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -99,6 +102,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.arthasutra.app.data.AiApp
 import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.security.AppCheckManager
@@ -245,6 +249,64 @@ fun ThemeModeSelector(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FontSizeModeSelector(
+    fontSizeMode: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = listOf(
+        "small" to "Small",
+        "medium" to "Medium",
+        "large" to "Large",
+    )
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Text Size",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            options.forEachIndexed { idx, (key, label) ->
+                SegmentedButton(
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                    onClick = { onSelect(key) },
+                    selected = fontSizeMode == key,
+                    label = {
+                        Text(
+                            label,
+                            maxLines = 1,
+                            fontWeight = if (fontSizeMode == key) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    },
+                )
+            }
+        }
+        val previewSp = when (fontSizeMode) {
+            "small" -> 12.sp
+            "large" -> 16.sp
+            else -> 14.sp
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "Aa — Easy to read across every tab",
+                fontSize = previewSp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileTab(
@@ -257,6 +319,8 @@ fun ProfileTab(
     isRefreshing: Boolean = false,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
+    fontSizeMode: String = "medium",
+    onFontSizeModeChange: (String) -> Unit = {},
     openLinksInApp: Boolean,
     onToggleOpenLinksInApp: (Boolean) -> Unit,
     disclaimerAcceptedAt: String,
@@ -470,6 +534,8 @@ fun ProfileTab(
                         }
                     }
                     ThemeModeSelector(themeMode = themeMode, onSelect = onThemeModeChange)
+                    HorizontalDivider()
+                    FontSizeModeSelector(fontSizeMode = fontSizeMode, onSelect = onFontSizeModeChange)
                     HorizontalDivider()
                     Row(
                         modifier = Modifier.fillMaxWidth(),

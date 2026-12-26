@@ -1,6 +1,12 @@
 package com.arthasutra.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -79,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +95,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arthasutra.app.data.LevelMasteryProgress
+import com.arthasutra.app.data.QuizChapter
 import com.arthasutra.app.data.QuizLibraryStore
 import com.arthasutra.app.data.QuizRecommendation
 import com.arthasutra.app.data.QuizScenario
@@ -98,6 +107,7 @@ import org.json.JSONObject
 
 private const val SESSION_TOTAL_QUESTIONS = 5
 private const val MAX_ATTEMPTS = 2
+private const val QUESTION_TIMER_SECONDS = 30
 
 private data class GameRecommendation(
     val symbol: String,
@@ -261,6 +271,14 @@ fun PlaygroundTab(
     var localSessionQueue by remember { mutableStateOf<List<QuizScenario>>(emptyList()) }
     var localSessionIndex by remember { mutableStateOf(0) }
     var showMoreInfoSheet by remember { mutableStateOf(false) }
+    var selectedChapterTopic by remember { mutableStateOf("") }
+    var sessionMasteryBefore by remember { mutableStateOf<LevelMasteryProgress?>(null) }
+    var sessionTakeaways by remember { mutableStateOf<List<String>>(emptyList()) }
+    var lastReactionEmoji by remember { mutableStateOf("") }
+    var reactionTriggerKey by remember { mutableStateOf(0) }
+    var isTimeoutRetry by remember { mutableStateOf(false) }
+    var timerResetKey by remember { mutableStateOf(0) }
+    var showResetLevelConfirm by remember { mutableStateOf(false) }
 
     // Arena Game local state
     var localGameScenario by remember { mutableStateOf<JSONObject?>(null) }
@@ -301,6 +319,22 @@ fun PlaygroundTab(
     val levelBadge = levelObj.optString("badge").ifBlank { "Hungriest" }
     val mastery = remember(activeLevelId, localProgress) {
         resolvedQuizStore.getLevelMastery(activeLevelId)
+    }
+    val chapters = remember(activeLevelId, localProgress) {
+        resolvedQuizStore.getChapters(activeLevelId)
+    }
+    LaunchedEffect(activeLevelId, chapters) {
+        if (chapters.isNotEmpty() && chapters.none { it.topic.equals(selectedChapterTopic, true) }) {
+            selectedChapterTopic = chapters.firstOrNull { !it.isComplete }?.topic
+                ?: chapters.first().topic
+        }
+    }
+    val activeChapterIdx = remember(chapters, selectedChapterTopic) {
+        chapters.indexOfFirst { it.topic.equals(selectedChapterTopic, true) }.coerceAtLeast(0)
+    }
+    val nextChapter = remember(chapters, activeChapterIdx) {
+        if (chapters.size <= 1) chapters.firstOrNull()
+        else chapters[(activeChapterIdx + 1) % chapters.size]
     }
 
     val gameScore = maxOf(localProgress.score, stateObj.optInt("score", 0))
@@ -363,11 +397,15 @@ fun PlaygroundTab(
         localRoastMessage = ""
         localHintMessage = ""
         localCorrectOptionId = if (localRoundResolved) scen?.optString("correctOptionId").orEmpty().lowercase() else ""
+        isTimeoutRetry = false
+        timerResetKey += 1
         if (clearSession) {
             localSessionRounds = emptyList()
             localSessionComplete = false
             localMission = null
             localGameTurns = emptyList()
+            sessionTakeaways = emptyList()
+            lastReactionEmoji = ""
         }
     }
 
@@ -398,14 +436,27 @@ fun PlaygroundTab(
         )
     }
 
-    fun triggerStartGame(newSession: Boolean) {
+    fun triggerStartGame(newSession: Boolean, chapterOverride: String? = null) {
         gameError = ""
+        val targetChapter = chapterOverride ?: selectedChapterTopic
+        if (chapterOverride != null) {
+            selectedChapterTopic = chapterOverride
+        }
         if (newSession || localSessionQueue.isEmpty()) {
-            val freshQueue = resolvedQuizStore.buildSession(
-                levelId = activeLevelId,
-                topic = selectedTopic,
-                size = SESSION_TOTAL_QUESTIONS,
-            )
+            sessionMasteryBefore = resolvedQuizStore.getLevelMastery(activeLevelId)
+            val freshQueue = if (targetChapter.isNotBlank()) {
+                resolvedQuizStore.buildChapterSession(
+                    levelId = activeLevelId,
+                    chapterTopic = targetChapter,
+                    count = SESSION_TOTAL_QUESTIONS,
+                )
+            } else {
+                resolvedQuizStore.buildSession(
+                    levelId = activeLevelId,
+                    topic = selectedTopic,
+                    size = SESSION_TOTAL_QUESTIONS,
+                )
+            }
             if (freshQueue.isEmpty()) {
                 gameError = "Local quiz library unavailable."
                 return
@@ -426,12 +477,13 @@ fun PlaygroundTab(
         }
     }
 
-    fun submitLocalAnswer(optionId: String, userMoveText: String) {
+    fun submitLocalAnswer(optionId: String, userMoveText: String, isTimeout: Boolean = false) {
         val scen = activeQuizScenario ?: return
         if (localRoundResolved) return
         val normOpt = optionId.trim().lowercase()
         val correctId = scen.correctOptionId.lowercase()
         val isCorrect = when {
+            isTimeout -> false
             normOpt.isNotBlank() -> normOpt == correctId
             else -> {
                 val correctLabel = scen.options.firstOrNull { it.id.equals(correctId, true) }?.label.orEmpty().lowercase()
@@ -441,28 +493,37 @@ fun PlaygroundTab(
             }
         }
 
-        val outcome = if (normOpt.isNotBlank()) scen.outcomes[normOpt] else null
+        val outcome = if (!isTimeout && normOpt.isNotBlank()) scen.outcomes[normOpt] else null
         val nextAttempts = (localAttemptsUsed + 1).coerceAtMost(MAX_ATTEMPTS)
         localAttemptsUsed = nextAttempts
 
         if (!isCorrect && nextAttempts < MAX_ATTEMPTS) {
-            // Attempt 1 wrong: witty roast + hint, eliminate wrong choice, NEVER reveal answer
+            // Attempt 1 wrong (or timeout): witty roast + hint, eliminate wrong choice, NEVER reveal answer
             localRoundStatus = "retry"
             localRoundResolved = false
             localCorrectOptionId = ""
-            if (normOpt.isNotBlank()) {
+            isTimeoutRetry = isTimeout
+            if (!isTimeout && normOpt.isNotBlank()) {
                 localEliminatedIds = localEliminatedIds + normOpt
             }
-            localRoastMessage = outcome?.reply?.takeIf { it.isNotBlank() }
-                ?: scen.humorFail.ifBlank { "Ooh, market trap spotted! Not quite — take another shot." }
+            lastReactionEmoji = if (isTimeout) "😬" else if (nextAttempts % 2 == 1) "🤔" else "😅"
+            reactionTriggerKey += 1
+            localRoastMessage = if (isTimeout) {
+                "⏰ Time's up! Even the market closed faster than that! Take one quick second shot."
+            } else {
+                outcome?.reply?.takeIf { it.isNotBlank() }
+                    ?: scen.humorFail.ifBlank { "Ooh, market trap spotted! Not quite — take another shot." }
+            }
             localHintMessage = scen.retryHint.ifBlank { "Re-read the risk vs reward before locking in." }
+            timerResetKey += 1
             return
         }
 
-        // Round resolved (either correct on attempt 1/2, or attempt 2 wrong)
+        // Round resolved (either correct on attempt 1/2, or attempt 2 wrong/timeout)
         localRoundStatus = "resolved"
         localRoundResolved = true
         localCorrectOptionId = correctId
+        isTimeoutRetry = false
         val delta = when {
             isCorrect && nextAttempts == 1 -> outcome?.scoreDelta?.takeIf { it > 0 } ?: 20
             isCorrect -> 10
@@ -473,12 +534,33 @@ fun PlaygroundTab(
         } else {
             "trap"
         }
+        lastReactionEmoji = when {
+            isCorrect && nextAttempts == 1 -> if (localSessionIndex % 2 == 0) "🤩" else "🎉"
+            isCorrect -> if (localSessionIndex % 2 == 0) "😎" else "🙌"
+            isTimeout -> "😬"
+            else -> "💡"
+        }
+        reactionTriggerKey += 1
         val punch = if (isCorrect) {
             outcome?.reply?.takeIf { it.isNotBlank() } ?: scen.humorWin
+        } else if (isTimeout) {
+            "⏰ Time's up! Even the market closed faster than that!"
         } else {
             outcome?.reply?.takeIf { it.isNotBlank() } ?: scen.humorFail
         }
         val replyText = scen.correctExplanation.ifBlank { outcome?.reply.orEmpty() }
+
+        val takeawayCandidate = scen.correctExplanation
+            .ifBlank { scen.moreInfo }
+            .ifBlank { scen.title }
+            .trim()
+        if (takeawayCandidate.isNotBlank()) {
+            val crisp = takeawayCandidate
+                .substringBefore(". ")
+                .trim()
+                .let { if (it.length > 96) it.take(93).trimEnd() + "…" else it }
+            sessionTakeaways = (sessionTakeaways + "${scen.emoji} $crisp").distinct().take(5)
+        }
 
         localRoastMessage = punch
         localHintMessage = ""
@@ -668,6 +750,20 @@ fun PlaygroundTab(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Surface(
+                                            onClick = { showResetLevelConfirm = true },
+                                            shape = RoundedCornerShape(50),
+                                            color = colors.red.copy(alpha = 0.12f),
+                                        ) {
+                                            Text(
+                                                "Reset Level",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.red,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
                                             onClick = onOpenAiSetupTab,
                                             shape = RoundedCornerShape(50),
                                             color = indigoAccent.copy(alpha = 0.14f),
@@ -687,6 +783,42 @@ fun PlaygroundTab(
                                         color = indigoAccent,
                                         trackColor = indigoAccent.copy(alpha = 0.15f),
                                     )
+                                }
+                            }
+                            if (chapters.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    chapters.forEachIndexed { idx, ch ->
+                                        val isSelected = ch.topic.equals(selectedChapterTopic, true)
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                selectedChapterTopic = ch.topic
+                                                if (activeQuizScenario != null || sessionComplete) {
+                                                    triggerStartGame(newSession = true, chapterOverride = ch.topic)
+                                                }
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = buildString {
+                                                        if (ch.isComplete) append("✓ ")
+                                                        append("Ch ${idx + 1}: ${ch.topic}")
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = if (ch.isComplete) colors.green.copy(alpha = 0.18f) else indigoAccent.copy(alpha = 0.18f),
+                                                selectedLabelColor = if (ch.isComplete) colors.green else indigoAccent,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                             HorizontalDivider(color = indigoAccent.copy(alpha = 0.18f))
@@ -1009,13 +1141,120 @@ fun PlaygroundTab(
                                     }
                                 }
 
-                                OutlinedButton(
-                                    onClick = { triggerStartGame(newSession = true) },
-                                    enabled = !gameBusy,
-                                    shape = RoundedCornerShape(14.dp),
+                                // Live Level Tracker Update Card (masteryBefore -> masteryAfter)
+                                val beforeSnapshot = sessionMasteryBefore
+                                val afterMastery = resolvedQuizStore.getLevelMastery(activeLevelId)
+                                val deltaMastered = (afterMastery.masteredCount - (beforeSnapshot?.masteredCount ?: afterMastery.masteredCount)).coerceAtLeast(0)
+                                val unlockedNextTier = beforeSnapshot != null &&
+                                    beforeSnapshot.masteredCount < beforeSnapshot.targetForNext &&
+                                    afterMastery.masteredCount >= afterMastery.targetForNext &&
+                                    afterMastery.nextLevelName != null
+                                val animatedAfterPct by animateFloatAsState(
+                                    targetValue = afterMastery.pct,
+                                    animationSpec = tween(durationMillis = 850),
+                                    label = "mastery_after_pct",
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = indigoAccent.copy(alpha = 0.11f),
+                                    border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.3f)),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("Play Another 5-Q Quiz", fontWeight = FontWeight.SemiBold)
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = if (beforeSnapshot != null) {
+                                                    "${afterMastery.levelName}: ${beforeSnapshot.masteredCount}/${afterMastery.targetForNext} → ${afterMastery.masteredCount}/${afterMastery.targetForNext}"
+                                                } else {
+                                                    "${afterMastery.levelName}: ${afterMastery.masteredCount}/${afterMastery.targetForNext} mastered"
+                                                },
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = indigoAccent,
+                                            )
+                                            StatusPill(
+                                                text = if (deltaMastered > 0) "+$deltaMastered mastered!" else "Updated",
+                                                color = if (deltaMastered > 0) colors.green else indigoAccent,
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { animatedAfterPct },
+                                            modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                                            color = if (unlockedNextTier) colors.green else indigoAccent,
+                                            trackColor = indigoAccent.copy(alpha = 0.15f),
+                                        )
+                                        if (unlockedNextTier) {
+                                            Text(
+                                                "🎉 Tier Unlocked! Ready for ${afterMastery.nextLevelName}!",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.green,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // What You Learned (3 crisp 1-line bullet takeaways)
+                                val topTakeaways = sessionTakeaways.take(3)
+                                if (topTakeaways.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                        border = BorderStroke(1.dp, goldAccent.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Text(
+                                                "📚 What You Learned",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            topTakeaways.forEach { bullet ->
+                                                Text(
+                                                    "• $bullet",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { triggerStartGame(newSession = true) },
+                                        enabled = !gameBusy,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Replay Chapter", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    }
+                                    if (nextChapter != null) {
+                                        Button(
+                                            onClick = { triggerStartGame(newSession = true, chapterOverride = nextChapter.topic) },
+                                            enabled = !gameBusy,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1.2f),
+                                        ) {
+                                            Text("Next Chapter →", fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1091,10 +1330,79 @@ fun PlaygroundTab(
                         scenTrapTag.contains("fomo", true) ||
                         scenTrapTag.contains("panic", true)
                     val trapTagColor = if (isTrapTag) colors.red else indigoAccent
+                    val scenarioKey = "${localSessionIndex}_${activeQuizScenario?.id.orEmpty()}"
+                    val fullSituationLen = scenSituation.length
+                    val fullQuestionLen = scenQuestion.length
+                    val totalTypeLen = fullSituationLen + fullQuestionLen
+                    var visibleChars by remember(scenarioKey) { mutableStateOf(0) }
+                    var typewriterDone by remember(scenarioKey) { mutableStateOf(false) }
+                    var revealedOptionCount by remember(scenarioKey) { mutableStateOf(0) }
+                    var secondsLeft by remember(scenarioKey, timerResetKey) { mutableStateOf(QUESTION_TIMER_SECONDS) }
+
+                    LaunchedEffect(scenarioKey, localRoundResolved, localRoundStatus) {
+                        if (localRoundResolved || localRoundStatus == "retry") {
+                            visibleChars = totalTypeLen
+                            typewriterDone = true
+                            revealedOptionCount = optionsList.size
+                            return@LaunchedEffect
+                        }
+                        if (!typewriterDone) {
+                            var current = visibleChars
+                            while (current < totalTypeLen) {
+                                delay(14L)
+                                current = (current + 2).coerceAtMost(totalTypeLen)
+                                visibleChars = current
+                            }
+                            typewriterDone = true
+                        }
+                    }
+
+                    LaunchedEffect(scenarioKey, typewriterDone) {
+                        if (typewriterDone && revealedOptionCount < optionsList.size) {
+                            for (i in revealedOptionCount until optionsList.size) {
+                                revealedOptionCount = i + 1
+                                delay(65L)
+                            }
+                        }
+                    }
+
+                    LaunchedEffect(scenarioKey, timerResetKey, localRoundResolved, showMoreInfoSheet, activeMode, localSessionComplete) {
+                        while (secondsLeft > 0 && !localRoundResolved && !showMoreInfoSheet && activeMode == "game" && !localSessionComplete && activeQuizScenario != null) {
+                            delay(1000L)
+                            if (!localRoundResolved && !showMoreInfoSheet && activeMode == "game" && !localSessionComplete) {
+                                secondsLeft = (secondsLeft - 1).coerceAtLeast(0)
+                            }
+                        }
+                        if (secondsLeft == 0 && !localRoundResolved && activeMode == "game" && !localSessionComplete && activeQuizScenario != null) {
+                            submitLocalAnswer("", "[Timed Out]", isTimeout = true)
+                        }
+                    }
+
+                    val timerColor = when {
+                        secondsLeft > 15 -> colors.green
+                        secondsLeft >= 8 -> colors.amber
+                        else -> colors.red
+                    }
+                    val shownSituation = if (typewriterDone) scenSituation else scenSituation.take(visibleChars.coerceAtMost(fullSituationLen))
+                    val shownQuestion = if (typewriterDone) scenQuestion else scenQuestion.take((visibleChars - fullSituationLen).coerceAtLeast(0).coerceAtMost(fullQuestionLen))
+                    val emojiScale by animateFloatAsState(
+                        targetValue = if (reactionTriggerKey > 0) 1f else 0.9f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        label = "reaction_emoji_scale",
+                    )
 
                     item {
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !typewriterDone) {
+                                    visibleChars = totalTypeLen
+                                    typewriterDone = true
+                                    revealedOptionCount = optionsList.size
+                                },
                             shape = RoundedCornerShape(22.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = indigoAccent.copy(alpha = 0.09f),
@@ -1102,7 +1410,7 @@ fun PlaygroundTab(
                             border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.28f)),
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                // Top bar: Trap Tag + Attempt Dots
+                                // Top bar: Trap Tag + Timer Pill + Attempt Dots
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1116,15 +1424,24 @@ fun PlaygroundTab(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        if (!localRoundResolved) {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = timerColor.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, timerColor.copy(alpha = 0.45f)),
+                                            ) {
+                                                Text(
+                                                    "⏱ ${secondsLeft}s",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = timerColor,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
                                         if (gameBusy) {
                                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = indigoAccent)
                                         }
-                                        Text(
-                                            "Attempts:",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Medium,
-                                        )
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             for (dot in 0 until MAX_ATTEMPTS) {
                                                 val filled = dot < attemptsLeft
@@ -1141,6 +1458,14 @@ fun PlaygroundTab(
                                         }
                                     }
                                 }
+                                if (!localRoundResolved) {
+                                    LinearProgressIndicator(
+                                        progress = { (secondsLeft.toFloat() / QUESTION_TIMER_SECONDS.toFloat()).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                        color = timerColor,
+                                        trackColor = timerColor.copy(alpha = 0.15f),
+                                    )
+                                }
 
                                 Text(
                                     scenTitle,
@@ -1149,23 +1474,30 @@ fun PlaygroundTab(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (scenSituation.isNotBlank()) {
+                                if (shownSituation.isNotBlank()) {
                                     Text(
-                                        scenSituation,
+                                        shownSituation,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (scenQuestion.isNotBlank() && scenQuestion != scenSituation) {
+                                if (shownQuestion.isNotBlank() && shownQuestion != shownSituation) {
                                     Text(
-                                        scenQuestion,
+                                        shownQuestion,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = indigoAccent,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (!typewriterDone) {
+                                    Text(
+                                        "Tap card to skip typing…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = indigoAccent.copy(alpha = 0.72f),
                                     )
                                 }
                                 Row(
@@ -1214,12 +1546,22 @@ fun PlaygroundTab(
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text(
-                                                "Try Again — 1 Attempt Left!",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.amber,
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    lastReactionEmoji.ifBlank { if (isTimeoutRetry) "😬" else "🤔" },
+                                                    fontSize = 26.sp,
+                                                    modifier = Modifier.scale(emojiScale),
+                                                )
+                                                Text(
+                                                    if (isTimeoutRetry) "Time's Up — 1 Attempt Left!" else "Try Again — 1 Attempt Left!",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = colors.amber,
+                                                )
+                                            }
                                             if (localRoastMessage.isNotBlank()) {
                                                 Text(
                                                     localRoastMessage,
@@ -1239,10 +1581,10 @@ fun PlaygroundTab(
                                     }
                                 }
 
-                                // Options List with Eliminated dimming & Resolved green highlight
+                                // Options List with Staggered AnimatedVisibility, Eliminated dimming & Resolved green highlight
                                 if (optionsList.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        optionsList.forEach { opt ->
+                                        optionsList.forEachIndexed { optIdx, opt ->
                                             val optId = opt.optString("id").ifBlank { opt.optString("optionId") }
                                             val optIdLow = optId.lowercase()
                                             val optLabel = opt.optString("label")
@@ -1264,47 +1606,52 @@ fun PlaygroundTab(
                                             }
 
                                             if (optLabel.isNotBlank()) {
-                                                Surface(
-                                                    onClick = {
-                                                        if (optionEnabled) {
-                                                            gameError = ""
-                                                            submitLocalAnswer(optId, optLabel)
-                                                        }
-                                                    },
-                                                    enabled = optionEnabled,
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    color = optBg,
-                                                    border = optBorder,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .alpha(if (isEliminated && !isCorrectOption) 0.52f else 1f),
+                                                AnimatedVisibility(
+                                                    visible = localRoundResolved || localRoundStatus == "retry" || optIdx < revealedOptionCount,
+                                                    enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 3 },
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                    Surface(
+                                                        onClick = {
+                                                            if (optionEnabled) {
+                                                                gameError = ""
+                                                                submitLocalAnswer(optId, optLabel)
+                                                            }
+                                                        },
+                                                        enabled = optionEnabled,
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = optBg,
+                                                        border = optBorder,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .alpha(if (isEliminated && !isCorrectOption) 0.52f else 1f),
                                                     ) {
-                                                        Text(
-                                                            optLabel,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = if (isCorrectOption) FontWeight.Bold else FontWeight.Medium,
-                                                            color = if (isCorrectOption) colors.green else MaterialTheme.colorScheme.onSurface,
-                                                            modifier = Modifier.weight(1f),
-                                                        )
-                                                        if (isCorrectOption) {
-                                                            Icon(
-                                                                Icons.Rounded.CheckCircle,
-                                                                contentDescription = "Correct",
-                                                                tint = colors.green,
-                                                                modifier = Modifier.size(18.dp),
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                        ) {
+                                                            Text(
+                                                                optLabel,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = if (isCorrectOption) FontWeight.Bold else FontWeight.Medium,
+                                                                color = if (isCorrectOption) colors.green else MaterialTheme.colorScheme.onSurface,
+                                                                modifier = Modifier.weight(1f),
                                                             )
-                                                        } else if (isEliminated) {
-                                                            Icon(
-                                                                Icons.Rounded.Close,
-                                                                contentDescription = "Eliminated",
-                                                                tint = colors.red.copy(alpha = 0.7f),
-                                                                modifier = Modifier.size(16.dp),
-                                                            )
+                                                            if (isCorrectOption) {
+                                                                Icon(
+                                                                    Icons.Rounded.CheckCircle,
+                                                                    contentDescription = "Correct",
+                                                                    tint = colors.green,
+                                                                    modifier = Modifier.size(18.dp),
+                                                                )
+                                                            } else if (isEliminated) {
+                                                                Icon(
+                                                                    Icons.Rounded.Close,
+                                                                    contentDescription = "Eliminated",
+                                                                    tint = colors.red.copy(alpha = 0.7f),
+                                                                    modifier = Modifier.size(16.dp),
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1332,7 +1679,17 @@ fun PlaygroundTab(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                StatusPill((latestTurn?.verdict ?: if (isWin) "SHARP" else "TRAP").uppercase(), resColor)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Text(
+                                                        lastReactionEmoji.ifBlank { if (isWin) "🤩" else "💡" },
+                                                        fontSize = 30.sp,
+                                                        modifier = Modifier.scale(emojiScale),
+                                                    )
+                                                    StatusPill((latestTurn?.verdict ?: if (isWin) "SHARP" else "TRAP").uppercase(), resColor)
+                                                }
                                                 val delta = latestTurn?.scoreDelta ?: 0
                                                 Text(
                                                     "${if (delta >= 0) "+" else ""}$delta pts",
@@ -2304,6 +2661,41 @@ fun PlaygroundTab(
                 }
             }
         }
+    }
+
+    if (showResetLevelConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetLevelConfirm = false },
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Restart $levelName?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Restart $levelName? This clears mastery progress and chapters for this level so you can start fresh.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetLevelConfirm = false
+                        val updated = resolvedQuizStore.resetLevelProgress(activeLevelId)
+                        localProgress = updated
+                        val firstChapterTopic = resolvedQuizStore.getChapters(activeLevelId).firstOrNull()?.topic.orEmpty()
+                        selectedChapterTopic = firstChapterTopic
+                        sessionMasteryBefore = resolvedQuizStore.getLevelMastery(activeLevelId)
+                        localSessionQueue = emptyList()
+                        localSessionIndex = 0
+                        applyNewScenario(null, clearSession = true)
+                        gameInputText = ""
+                        onSyncGameProgress()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.red),
+                ) { Text("Restart Level") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetLevelConfirm = false }) { Text("Cancel") }
+            },
+        )
     }
 
     if (showEditCapital) {

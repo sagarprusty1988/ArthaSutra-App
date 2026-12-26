@@ -100,6 +100,14 @@ data class LevelMasteryProgress(
     val pct: Float,
 )
 
+data class QuizChapter(
+    val topic: String,
+    val emoji: String,
+    val totalCount: Int,
+    val masteredCount: Int,
+    val isComplete: Boolean,
+)
+
 data class QuizLocalProgress(
     val completedIds: Set<String> = emptySet(),
     val masteredIds: Set<String> = emptySet(),
@@ -258,6 +266,74 @@ class QuizLibraryStore(private val context: Context) {
     }
 
     /**
+     * Groups scenarios in the given level by their `topic` so users can play one chapter at a time.
+     */
+    fun getChapters(levelId: String): List<QuizChapter> {
+        val normalized = normalizeLevelId(levelId)
+        val all = getAllScenarios()
+        if (all.isEmpty()) return emptyList()
+
+        val levelPool = all.filter { it.levelId == normalized }.ifEmpty { all }
+        val progress = getProgress()
+        val grouped = LinkedHashMap<String, MutableList<QuizScenario>>()
+        levelPool.forEach { scenario ->
+            val key = scenario.topic.ifBlank { scenario.trapTag }.ifBlank { "General" }.trim()
+            grouped.getOrPut(key) { mutableListOf() }.add(scenario)
+        }
+        return grouped.map { (topic, list) ->
+            val masteredCount = list.count { it.id in progress.masteredIds }
+            QuizChapter(
+                topic = topic,
+                emoji = list.firstOrNull { it.emoji.isNotBlank() }?.emoji ?: "📘",
+                totalCount = list.size,
+                masteredCount = masteredCount,
+                isComplete = list.isNotEmpty() && masteredCount >= list.size,
+            )
+        }
+    }
+
+    /**
+     * Builds an instant 5-question session from a single chapter topic (unseen first).
+     */
+    fun buildChapterSession(
+        levelId: String,
+        chapterTopic: String,
+        count: Int = DEFAULT_SESSION_SIZE,
+    ): List<QuizScenario> {
+        val normalized = normalizeLevelId(levelId)
+        val all = getAllScenarios()
+        if (all.isEmpty()) return emptyList()
+
+        val levelPool = all.filter { it.levelId == normalized }.ifEmpty { all }
+        val target = chapterTopic.trim()
+        val chapterPool = if (target.isNotBlank()) {
+            levelPool.filter {
+                val key = it.topic.ifBlank { it.trapTag }.ifBlank { "General" }.trim()
+                key.equals(target, ignoreCase = true)
+            }.ifEmpty {
+                val low = target.lowercase()
+                levelPool.filter { "${it.topic} ${it.trapTag}".lowercase().contains(low) }
+            }.ifEmpty { levelPool }
+        } else {
+            levelPool
+        }
+
+        val progress = getProgress()
+        val unseen = chapterPool.filter { it.id !in progress.completedIds }.shuffled()
+        val seen = chapterPool.filter { it.id in progress.completedIds }.shuffled()
+        val combined = (unseen + seen).distinctBy { it.id }.toMutableList()
+
+        if (combined.size < count) {
+            val extra = levelPool.filter { cand -> combined.none { it.id == cand.id } }.shuffled()
+            combined.addAll(extra)
+        }
+
+        return combined.take(count).map { scenario ->
+            scenario.copy(options = scenario.options.shuffled())
+        }
+    }
+
+    /**
      * Builds an instant 5-question session locally for the selected levelId.
      * Prefers unseen scenarios first, and shuffles options cleanly.
      */
@@ -358,6 +434,35 @@ class QuizLibraryStore(private val context: Context) {
 
     fun resetLocalProgress() {
         prefs.edit().clear().apply()
+    }
+
+    /**
+     * Resets completion, mastery, and XP for a single level only (leaving other levels intact).
+     */
+    fun resetLevelProgress(levelId: String): QuizLocalProgress {
+        val norm = normalizeLevelId(levelId)
+        val prefix = "${norm}_"
+        val current = getProgress()
+        val levelScenarioIds = getAllScenarios()
+            .filter { it.levelId == norm }
+            .map { it.id }
+            .toSet()
+
+        fun belongsToLevel(id: String): Boolean {
+            return id in levelScenarioIds || id.startsWith(prefix, ignoreCase = true)
+        }
+
+        val nextCompleted = current.completedIds.filterNot { belongsToLevel(it) }.toSet()
+        val nextMastered = current.masteredIds.filterNot { belongsToLevel(it) }.toSet()
+        val nextXpMap = current.xpByLevel.toMutableMap().apply { put(norm, 0) }
+        val updated = current.copy(
+            completedIds = nextCompleted,
+            masteredIds = nextMastered,
+            xpByLevel = nextXpMap,
+            updatedAt = Instant.now().toString(),
+        )
+        saveProgress(updated)
+        return updated
     }
 
     fun toSyncPayload(currentLevel: String): JSONObject {

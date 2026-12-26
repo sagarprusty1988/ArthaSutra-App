@@ -63,6 +63,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,7 +78,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.arthasutra.app.data.AgentHubState
 import com.arthasutra.app.data.AgentRepository
@@ -150,6 +153,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var themeMode by remember { mutableStateOf(tokenStore.themeMode) }
+            var fontSizeMode by remember { mutableStateOf(tokenStore.fontSizeMode) }
             var openLinksInApp by remember { mutableStateOf(tokenStore.openLinksInApp) }
             val systemDark = isSystemInDarkTheme()
             val useDark = when (themeMode) {
@@ -181,32 +185,47 @@ class MainActivity : ComponentActivity() {
                 if (useDark) ArthaSutraDarkScheme else ArthaSutraLightScheme
             }
 
-            MaterialTheme(colorScheme = colorScheme) {
-                ArthaSutraRoot(
-                    tokenStore = tokenStore,
-                    themeMode = themeMode,
-                    onThemeModeChange = { next ->
-                        themeMode = next
-                        tokenStore.themeMode = next
-                    },
-                    openLinksInApp = openLinksInApp,
-                    onToggleOpenLinksInApp = { enabled ->
-                        openLinksInApp = enabled
-                        tokenStore.openLinksInApp = enabled
-                    },
-                    pendingOAuthUri = pendingOAuthUri,
-                    onClearPendingUri = { pendingOAuthUri = null },
-                    onOpenCustomTab = { url -> openCustomTab(url) },
-                    onOpenExternal = { url ->
-                        if (!AiConnectorLinks.shouldOpenExternally(url) && openLinksInApp && url.startsWith("https://")) {
-                            openCustomTab(url)
-                        } else {
-                            openExternal(url)
-                        }
-                    },
-                    onOpenNativeApp = { pkg, fallbackUrl -> openNativeApp(pkg, fallbackUrl) },
-                    onCopyText = { label, text -> copyToClipboard(label, text) },
-                )
+            val baseDensity = LocalDensity.current
+            val scaleFactor = when (fontSizeMode) {
+                TokenStore.FONT_SMALL -> 0.92f
+                TokenStore.FONT_LARGE -> 1.15f
+                else -> 1.02f
+            }
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, baseDensity.fontScale * scaleFactor),
+            ) {
+                MaterialTheme(colorScheme = colorScheme) {
+                    ArthaSutraRoot(
+                        tokenStore = tokenStore,
+                        themeMode = themeMode,
+                        onThemeModeChange = { next ->
+                            themeMode = next
+                            tokenStore.themeMode = next
+                        },
+                        fontSizeMode = fontSizeMode,
+                        onFontSizeModeChange = { next ->
+                            fontSizeMode = next
+                            tokenStore.fontSizeMode = next
+                        },
+                        openLinksInApp = openLinksInApp,
+                        onToggleOpenLinksInApp = { enabled ->
+                            openLinksInApp = enabled
+                            tokenStore.openLinksInApp = enabled
+                        },
+                        pendingOAuthUri = pendingOAuthUri,
+                        onClearPendingUri = { pendingOAuthUri = null },
+                        onOpenCustomTab = { url -> openCustomTab(url) },
+                        onOpenExternal = { url ->
+                            if (!AiConnectorLinks.shouldOpenExternally(url) && openLinksInApp && url.startsWith("https://")) {
+                                openCustomTab(url)
+                            } else {
+                                openExternal(url)
+                            }
+                        },
+                        onOpenNativeApp = { pkg, fallbackUrl -> openNativeApp(pkg, fallbackUrl) },
+                        onCopyText = { label, text -> copyToClipboard(label, text) },
+                    )
+                }
             }
         }
     }
@@ -258,6 +277,8 @@ private fun ArthaSutraRoot(
     tokenStore: TokenStore,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
+    fontSizeMode: String,
+    onFontSizeModeChange: (String) -> Unit,
     openLinksInApp: Boolean,
     onToggleOpenLinksInApp: (Boolean) -> Unit,
     pendingOAuthUri: Uri?,
@@ -968,6 +989,8 @@ private fun ArthaSutraRoot(
                         isRefreshing = isRefreshing,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        fontSizeMode = fontSizeMode,
+                        onFontSizeModeChange = onFontSizeModeChange,
                         openLinksInApp = openLinksInApp,
                         onToggleOpenLinksInApp = onToggleOpenLinksInApp,
                         disclaimerAcceptedAt = disclaimerAcceptedAt,
