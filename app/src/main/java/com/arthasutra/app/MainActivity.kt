@@ -89,6 +89,7 @@ import com.arthasutra.app.data.ArthaSutraApi
 import com.arthasutra.app.data.TokenStore
 import com.arthasutra.app.security.AppCheckManager
 import com.arthasutra.app.ui.AiChatScreen
+import com.arthasutra.app.ui.ChatReplyResult
 import com.arthasutra.app.ui.AiHubTab
 import com.arthasutra.app.ui.GoalsTab
 import com.arthasutra.app.ui.HistoryTab
@@ -1600,16 +1601,38 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                                 onSendMessage = { prompt ->
-                                    val r = ArthaSutraApi.sendAgentMessage(tokenStore.accessToken, "advisor", prompt)
+                                    val r = ArthaSutraApi.sendChatMessage(
+                                        token = tokenStore.accessToken,
+                                        message = prompt,
+                                        provider = agentHubState.provider,
+                                        modelId = agentHubState.modelId,
+                                    )
                                     if (r.ok) {
-                                        val reply = r.json.optString("reply")
+                                        val rawReply = r.json.optString("reply")
                                             .ifBlank { r.json.optString("response") }
                                             .ifBlank { r.json.optString("message") }
                                             .ifBlank { r.json.optString("text") }
-                                            .ifBlank { "Updated! Ask a follow-up or check your Goals tab." }
-                                        true to reply
+                                            .trim()
+                                        val cleanReply = when {
+                                            rawReply.isBlank() -> "Updated! Ask a follow-up or check your Goals tab."
+                                            rawReply.startsWith("{") || rawReply.startsWith("[") -> "I couldn't format that response properly. Please try asking again in a simpler way."
+                                            else -> rawReply
+                                        }
+                                        val nextArr = r.json.optJSONArray("suggestedNextQuestions")
+                                        val nextQuestions = if (nextArr != null) {
+                                            (0 until nextArr.length())
+                                                .mapNotNull { idx -> nextArr.optString(idx).trim().takeIf { it.isNotBlank() } }
+                                                .distinct()
+                                                .take(4)
+                                        } else {
+                                            emptyList()
+                                        }
+                                        ChatReplyResult(ok = true, reply = cleanReply, nextQuestions = nextQuestions)
                                     } else {
-                                        false to r.error.ifBlank { "Could not reach AI. Check your API key in AI Setup." }
+                                        ChatReplyResult(
+                                            ok = false,
+                                            reply = r.error.ifBlank { "Could not reach AI. Check your API key in AI Setup." },
+                                        )
                                     }
                                 },
                                 onCopyPrompt = { label, text ->

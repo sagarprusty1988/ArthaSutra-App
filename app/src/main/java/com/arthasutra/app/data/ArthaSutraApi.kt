@@ -268,6 +268,18 @@ object ArthaSutraApi {
             token = token,
         )
 
+    suspend fun sendChatMessage(
+        token: String,
+        message: String,
+        provider: String = "",
+        modelId: String = "",
+    ): ApiResult {
+        val payload = JSONObject().put("message", message.trim())
+        if (provider.isNotBlank()) payload.put("provider", provider.trim().lowercase())
+        if (modelId.isNotBlank()) payload.put("modelId", modelId.trim())
+        return request("/api/chat", method = "POST", jsonBody = payload, token = token)
+    }
+
     suspend fun getSimulation(token: String) =
         request("/api/simulation?enrich=true", token = token)
 

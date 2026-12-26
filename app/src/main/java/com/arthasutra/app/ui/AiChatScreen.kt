@@ -80,6 +80,12 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 
+data class ChatReplyResult(
+    val ok: Boolean,
+    val reply: String,
+    val nextQuestions: List<String> = emptyList(),
+)
+
 private data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val isUser: Boolean,
@@ -162,7 +168,7 @@ fun AiChatScreen(
     availableModels: List<ModelOption> = emptyList(),
     onConsumeInitialPrompt: () -> Unit = {},
     onSelectModel: (provider: String, modelId: String) -> Unit = { _, _ -> },
-    onSendMessage: suspend (prompt: String) -> Pair<Boolean, String>,
+    onSendMessage: suspend (prompt: String) -> ChatReplyResult,
     onCopyPrompt: (label: String, text: String) -> Unit = { _, _ -> },
     onOpenAiSetup: () -> Unit = {},
 ) {
@@ -290,22 +296,31 @@ fun AiChatScreen(
         isSending = true
         scope.launch {
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
-            val backendPrompt = "$clean\n\n[Reply crisply in 3-5 short bullet lines, token-light, Indian market context.]"
-            val (ok, replyText) = runCatching { onSendMessage(backendPrompt) }
-                .getOrElse { false to (it.message ?: "Network error. Please try again.") }
-            val safeReply = replyText.ifBlank {
-                if (ok) "Done! Check your Goals tab for updates." else "Could not get a reply right now. Check AI Setup key."
+            val result = runCatching { onSendMessage(clean) }
+                .getOrElse { ChatReplyResult(ok = false, reply = it.message ?: "Network error. Please try again.") }
+            val trimmedReply = result.reply.trim()
+            val safeReply = when {
+                trimmedReply.isBlank() -> if (result.ok) "Done! Check your Goals tab for updates." else "Could not get a reply right now. Check AI Setup key."
+                trimmedReply.startsWith("{") || trimmedReply.startsWith("[") -> "I couldn't format that response properly. Please try asking again in a simpler way."
+                else -> trimmedReply
+            }
+            val nextQs = if (result.ok) {
+                result.nextQuestions.map { it.trim() }.filter { it.isNotBlank() }.ifEmpty {
+                    buildNextQuestions(clean, safeReply)
+                }
+            } else {
+                emptyList()
             }
             val aiMsg = ChatMessage(
                 isUser = false,
                 text = safeReply,
-                nextQuestions = if (ok) buildNextQuestions(clean, safeReply) else emptyList(),
-                isError = !ok,
+                nextQuestions = nextQs,
+                isError = !result.ok,
             )
             messages.add(aiMsg)
             isSending = false
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
-            if (ok && autoSpeak) {
+            if (result.ok && autoSpeak) {
                 speakMessage(aiMsg)
             }
         }
