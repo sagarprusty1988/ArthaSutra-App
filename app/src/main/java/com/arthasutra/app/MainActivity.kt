@@ -1128,7 +1128,10 @@ private fun ArthaSutraRoot(
                         },
                         onOpenUrl = onOpenExternal,
                     )
-                    else -> HorizontalPager(state = pagerState) { page ->
+                    else -> HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 4,
+                    ) { page ->
                         when (page) {
                             0 -> GoalsTab(
                                 hubState = agentHubState,
