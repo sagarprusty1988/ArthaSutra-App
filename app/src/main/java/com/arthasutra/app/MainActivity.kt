@@ -295,8 +295,8 @@ private fun ArthaSutraRoot(
     var isLoading by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var loginStatus by remember { mutableStateOf("") }
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
-    var activeOverlay by remember { mutableStateOf<String?>(null) } // "profile" | "notifications" | "portfolio" | "ai_setup" | "ai_chat" | null
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 5 })
+    var activeOverlay by remember { mutableStateOf<String?>(null) } // "profile" | "notifications" | "portfolio" | "ai_setup" | null
     var aiChatInitialPrompt by remember { mutableStateOf("") }
     var userId by remember { mutableStateOf(tokenStore.userId) }
     var developerMode by remember { mutableStateOf(tokenStore.developerMode) }
@@ -762,11 +762,11 @@ private fun ArthaSutraRoot(
                                     "notifications" -> "Notifications & History"
                                     "portfolio" -> "Portfolio (Zerodha)"
                                     "ai_setup" -> "AI Setup"
-                                    "ai_chat" -> "ArthaSutra AI Chat"
                                     else -> when (pagerState.currentPage) {
                                         0 -> "Goals"
                                         1 -> "Today's Market"
                                         2 -> "Playground"
+                                        3 -> "Chat"
                                         else -> "Watchlist"
                                     }
                                 },
@@ -894,6 +894,12 @@ private fun ArthaSutraRoot(
                     NavigationBarItem(
                         selected = pagerState.currentPage == 3,
                         onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
+                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Chat") },
+                        label = { Text("Chat", maxLines = 1) },
+                    )
+                    NavigationBarItem(
+                        selected = pagerState.currentPage == 4,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
                         icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
                         label = { Text("Watch", maxLines = 1) },
                     )
@@ -1156,29 +1162,6 @@ private fun ArthaSutraRoot(
                         },
                         onOpenUrl = onOpenExternal,
                     )
-                    "ai_chat" -> AiChatScreen(
-                        initialPrompt = aiChatInitialPrompt,
-                        onConsumeInitialPrompt = { aiChatInitialPrompt = "" },
-                        onSendMessage = { prompt ->
-                            val r = ArthaSutraApi.sendAgentMessage(tokenStore.accessToken, "advisor", prompt)
-                            if (r.ok) {
-                                val reply = r.json.optString("reply")
-                                    .ifBlank { r.json.optString("response") }
-                                    .ifBlank { r.json.optString("message") }
-                                    .ifBlank { r.json.optString("text") }
-                                    .ifBlank { "Updated! Ask a follow-up or check your Goals tab." }
-                                true to reply
-                            } else {
-                                false to r.error.ifBlank { "Could not reach AI. Check your API key in AI Setup." }
-                            }
-                        },
-                        onCopyPrompt = { label, text ->
-                            onCopyText(label, text)
-                            scope.launch { snackbar.showSnackbar("Copied $label") }
-                        },
-                        onOpenUrl = onOpenExternal,
-                        onOpenAiSetup = { activeOverlay = "ai_setup" },
-                    )
                     "ai_setup" -> AiHubTab(
                         aiStatusJson = aiStatusJson,
                         connectorUrl = connectorUrl,
@@ -1333,7 +1316,7 @@ private fun ArthaSutraRoot(
                     )
                     else -> HorizontalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 3,
+                        beyondViewportPageCount = 4,
                     ) { page ->
                         when (page) {
                             0 -> GoalsTab(
@@ -1483,7 +1466,7 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenAiChat = { prompt ->
                                     aiChatInitialPrompt = prompt
-                                    activeOverlay = "ai_chat"
+                                    scope.launch { pagerState.animateScrollToPage(3) }
                                 },
                                 onStartGame = { topic, newSession, onDone ->
                                     scope.launch {
@@ -1598,7 +1581,44 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenExternal,
                             )
-                            3 -> WatchlistTab(
+                            3 -> AiChatScreen(
+                                initialPrompt = aiChatInitialPrompt,
+                                activeProvider = agentHubState.provider,
+                                activeModelId = agentHubState.modelId,
+                                availableModels = agentHubState.models,
+                                onConsumeInitialPrompt = { aiChatInitialPrompt = "" },
+                                onSelectModel = { provider, modelId ->
+                                    agentHubState = agentHubState.copy(provider = provider, modelId = modelId)
+                                    scope.launch {
+                                        val payload = JSONObject()
+                                            .put("provider", provider)
+                                            .put("modelId", modelId)
+                                        val r = AgentRepository.saveConfig(tokenStore.accessToken, payload)
+                                        if (r.ok) {
+                                            snackbar.showSnackbar("Model switched to $modelId")
+                                        }
+                                    }
+                                },
+                                onSendMessage = { prompt ->
+                                    val r = ArthaSutraApi.sendAgentMessage(tokenStore.accessToken, "advisor", prompt)
+                                    if (r.ok) {
+                                        val reply = r.json.optString("reply")
+                                            .ifBlank { r.json.optString("response") }
+                                            .ifBlank { r.json.optString("message") }
+                                            .ifBlank { r.json.optString("text") }
+                                            .ifBlank { "Updated! Ask a follow-up or check your Goals tab." }
+                                        true to reply
+                                    } else {
+                                        false to r.error.ifBlank { "Could not reach AI. Check your API key in AI Setup." }
+                                    }
+                                },
+                                onCopyPrompt = { label, text ->
+                                    onCopyText(label, text)
+                                    scope.launch { snackbar.showSnackbar("Copied $label") }
+                                },
+                                onOpenAiSetup = { activeOverlay = "ai_setup" },
+                            )
+                            4 -> WatchlistTab(
                                 items = watchlistItems,
                                 isRefreshing = isRefreshing,
                                 onRefresh = { scope.launch { refreshWatchlist() } },

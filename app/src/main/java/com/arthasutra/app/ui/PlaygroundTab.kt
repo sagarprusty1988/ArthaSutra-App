@@ -278,6 +278,7 @@ fun PlaygroundTab(
     var reactionTriggerKey by remember { mutableStateOf(0) }
     var isTimeoutRetry by remember { mutableStateOf(false) }
     var timerResetKey by remember { mutableStateOf(0) }
+    var replayAnimTick by remember { mutableStateOf(0) }
     var showResetLevelConfirm by remember { mutableStateOf(false) }
 
     // Arena Game local state
@@ -381,7 +382,7 @@ fun PlaygroundTab(
     }
     val askAiPrompt = remember(cash, invested, totalPnl, allPositions) {
         val syms = allPositions.take(8).mapNotNull { it.optString("symbol").takeIf { s -> s.isNotBlank() } }.joinToString(", ")
-        "Use my ArthaSutra Playground MCP tool (get_simulation_portfolio) and review my dummy portfolio: " +
+        "Use my Playground MCP tool (get_simulation_portfolio) and review my dummy portfolio: " +
             "Cash ${formatInr(cash, 0)}, Invested ${formatInr(invested, 0)}, P&L ${formatInr(totalPnl, 0)}" +
             (if (syms.isNotBlank()) ", holdings: $syms" else "") +
             ". Give concise educational risk & diversification feedback."
@@ -399,6 +400,7 @@ fun PlaygroundTab(
         localCorrectOptionId = if (localRoundResolved) scen?.optString("correctOptionId").orEmpty().lowercase() else ""
         isTimeoutRetry = false
         timerResetKey += 1
+        replayAnimTick += 1
         if (clearSession) {
             localSessionRounds = emptyList()
             localSessionComplete = false
@@ -1334,12 +1336,24 @@ fun PlaygroundTab(
                     val fullSituationLen = scenSituation.length
                     val fullQuestionLen = scenQuestion.length
                     val totalTypeLen = fullSituationLen + fullQuestionLen
-                    var visibleChars by remember(scenarioKey) { mutableStateOf(0) }
-                    var typewriterDone by remember(scenarioKey) { mutableStateOf(false) }
-                    var revealedOptionCount by remember(scenarioKey) { mutableStateOf(0) }
+                    var visibleChars by remember(scenarioKey, replayAnimTick) { mutableStateOf(0) }
+                    var typewriterDone by remember(scenarioKey, replayAnimTick) { mutableStateOf(false) }
+                    var revealedOptionCount by remember(scenarioKey, replayAnimTick) { mutableStateOf(0) }
+                    var showCursor by remember(scenarioKey, replayAnimTick) { mutableStateOf(true) }
                     var secondsLeft by remember(scenarioKey, timerResetKey) { mutableStateOf(QUESTION_TIMER_SECONDS) }
 
-                    LaunchedEffect(scenarioKey, localRoundResolved, localRoundStatus) {
+                    LaunchedEffect(scenarioKey, replayAnimTick, typewriterDone) {
+                        if (typewriterDone) {
+                            showCursor = false
+                            return@LaunchedEffect
+                        }
+                        while (!typewriterDone) {
+                            showCursor = !showCursor
+                            delay(420L)
+                        }
+                    }
+
+                    LaunchedEffect(scenarioKey, replayAnimTick, localRoundResolved, localRoundStatus) {
                         if (localRoundResolved || localRoundStatus == "retry") {
                             visibleChars = totalTypeLen
                             typewriterDone = true
@@ -1349,19 +1363,19 @@ fun PlaygroundTab(
                         if (!typewriterDone) {
                             var current = visibleChars
                             while (current < totalTypeLen) {
-                                delay(14L)
-                                current = (current + 2).coerceAtMost(totalTypeLen)
+                                delay(22L)
+                                current = (current + 1).coerceAtMost(totalTypeLen)
                                 visibleChars = current
                             }
                             typewriterDone = true
                         }
                     }
 
-                    LaunchedEffect(scenarioKey, typewriterDone) {
+                    LaunchedEffect(scenarioKey, replayAnimTick, typewriterDone) {
                         if (typewriterDone && revealedOptionCount < optionsList.size) {
                             for (i in revealedOptionCount until optionsList.size) {
+                                delay(130L)
                                 revealedOptionCount = i + 1
-                                delay(65L)
                             }
                         }
                     }
@@ -1474,22 +1488,24 @@ fun PlaygroundTab(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (shownSituation.isNotBlank()) {
+                                val cursorOnSituation = !typewriterDone && showCursor && visibleChars <= fullSituationLen
+                                val cursorOnQuestion = !typewriterDone && showCursor && visibleChars > fullSituationLen
+                                if (shownSituation.isNotBlank() || (fullSituationLen > 0 && !typewriterDone)) {
                                     Text(
-                                        shownSituation,
+                                        text = shownSituation + if (cursorOnSituation) "▌" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
+                                        maxLines = 4,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 if (shownQuestion.isNotBlank() && shownQuestion != shownSituation) {
                                     Text(
-                                        shownQuestion,
+                                        text = shownQuestion + if (cursorOnQuestion) "▌" else "",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = indigoAccent,
-                                        maxLines = 2,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
@@ -1608,7 +1624,13 @@ fun PlaygroundTab(
                                             if (optLabel.isNotBlank()) {
                                                 AnimatedVisibility(
                                                     visible = localRoundResolved || localRoundStatus == "retry" || optIdx < revealedOptionCount,
-                                                    enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 3 },
+                                                    enter = slideInVertically(
+                                                        initialOffsetY = { -it },
+                                                        animationSpec = spring(
+                                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                                            stiffness = Spring.StiffnessLow,
+                                                        ),
+                                                    ) + fadeIn(animationSpec = tween(220)),
                                                 ) {
                                                     Surface(
                                                         onClick = {
@@ -2024,67 +2046,56 @@ fun PlaygroundTab(
                                 }
                             }
                             AnimatedVisibility(visible = showAskAi) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilledTonalButton(
                                         onClick = { onOpenAiChat(askAiPrompt) },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = tealAccent.copy(alpha = 0.18f),
+                                            contentColor = tealAccent,
+                                        ),
+                                        modifier = Modifier.weight(1f).height(38.dp),
                                     ) {
-                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Ask AI Chat →", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "Chat",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                    Text(
-                                        "Quick MCP sample questions:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        listOf(
-                                            "Suggest a ₹10K test trade for my Playground",
-                                            "Give a crisp 3-line summary of my portfolio risk",
-                                            "Check technicals & trend for HDFCBANK",
-                                        ).forEach { sampleQ ->
-                                            Surface(
-                                                onClick = { onOpenAiChat(sampleQ) },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                                                border = BorderStroke(1.dp, tealAccent.copy(alpha = 0.25f)),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            ) {
+                                    listOf(
+                                        "Gemini" to "https://gemini.google.com/app",
+                                        "Claude" to "https://claude.ai/new",
+                                        "ChatGPT" to "https://chatgpt.com/",
+                                    ).forEach { (label, url) ->
+                                        Surface(
+                                            onClick = {
+                                                onCopyPrompt("Playground Prompt", askAiPrompt)
+                                                onOpenUrl(url)
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                            border = BorderStroke(1.dp, tealAccent.copy(alpha = 0.28f)),
+                                            modifier = Modifier.weight(1f).height(38.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
                                                 Text(
-                                                    sampleQ,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Medium,
+                                                    label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                                 )
                                             }
-                                        }
-                                    }
-                                    Text(
-                                        "Or open an external AI app (prompt copied):",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf(
-                                            "Gemini" to "https://gemini.google.com/app",
-                                            "Claude" to "https://claude.ai/new",
-                                            "ChatGPT" to "https://chatgpt.com/",
-                                        ).forEach { (label, url) ->
-                                            FilterChip(
-                                                selected = false,
-                                                onClick = {
-                                                    onCopyPrompt("Playground Prompt", askAiPrompt)
-                                                    onOpenUrl(url)
-                                                },
-                                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                                                leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                            )
                                         }
                                     }
                                 }

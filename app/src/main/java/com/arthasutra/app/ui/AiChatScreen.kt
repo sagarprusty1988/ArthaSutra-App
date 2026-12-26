@@ -8,11 +8,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,42 +27,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,12 +67,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arthasutra.app.data.ModelOption
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
@@ -96,69 +88,82 @@ private data class ChatMessage(
     val isError: Boolean = false,
 )
 
-private val MCP_KEYWORDS = listOf(
-    "portfolio",
-    "mutual fund",
-    "technicals",
-    "SIP",
-    "risk",
-    "watchlist",
-    "playground",
-    "tax",
+private val FALLBACK_MODELS = listOf(
+    ModelOption("gemini", "Gemini", "gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "fast", true, "Fast", "Free/Low", "~₹0"),
+    ModelOption("gemini", "Gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite", "fast", false, "Fast", "Low", "~₹0"),
+    ModelOption("gemini", "Gemini", "gemini-4-helium", "Gemini 4 Helium", "balanced", false, "Pro", "Std", ""),
+    ModelOption("gemini", "Gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen", "balanced", false, "Pro", "Std", ""),
+    ModelOption("openai", "OpenAI", "gpt-6-luna", "GPT-6 Luna", "balanced", false, "GPT", "Std", ""),
+    ModelOption("anthropic", "Claude", "claude-haiku-5-5", "Claude Haiku 5.5", "fast", false, "Claude", "Low", ""),
 )
 
-private val MCP_SAMPLE_QUESTIONS = listOf(
-    "Give a crisp 3-line summary of my portfolio risk",
-    "Top Direct Growth flexi-cap mutual funds right now",
-    "Check technicals & trend for HDFCBANK",
-    "Am I on track for my active goals?",
-    "Suggest a ₹10K test trade for my Playground",
+private val SAMPLE_PROMPTS = listOf(
+    "Portfolio risk\nin 3 lines",
+    "Top flexi-cap\nDirect funds",
+    "Check technicals\nfor HDFCBANK",
+    "Suggest a ₹10K\nPlayground trade",
 )
 
 private fun buildNextQuestions(prompt: String, reply: String): List<String> {
     val combined = "$prompt $reply".lowercase()
     return when {
         "mutual fund" in combined || "flexi" in combined || "sip" in combined -> listOf(
-            "Compare expense ratio & 3Y returns of those funds",
-            "Suggest a ₹5K monthly SIP split",
-            "Check overlap with my current portfolio",
+            "Compare expense ratios",
+            "Suggest a ₹5K SIP split",
+            "Check portfolio overlap",
         )
         "technical" in combined || "hdfcbank" in combined || "trend" in combined || "rsi" in combined -> listOf(
-            "Key support & resistance levels next?",
-            "Add this stock to my watchlist with targets",
-            "Suggest a ₹10K Playground entry plan",
+            "Key support levels?",
+            "Add to watchlist",
+            "₹10K entry plan",
         )
         "goal" in combined || "on track" in combined -> listOf(
-            "How much extra SIP closes any gap?",
-            "Review risk level vs my goal horizon",
-            "Suggest 2 low-cost index funds for this goal",
+            "Extra SIP to close gap?",
+            "Review risk vs horizon",
+            "2 low-cost index funds",
         )
         "playground" in combined || "trade" in combined || "test" in combined -> listOf(
-            "Explain the risk-reward of this test trade",
-            "Give a defensive hedge idea for Playground",
-            "Check my Playground diversification",
+            "Risk-reward breakdown",
+            "Defensive hedge idea",
+            "Check diversification",
         )
         "tax" in combined || "elss" in combined || "ltcg" in combined -> listOf(
-            "How to use ₹1.25L LTCG exemption smartly?",
-            "Top ELSS Direct Growth funds right now",
-            "Compare STCG vs LTCG on my holdings",
+            "Use ₹1.25L LTCG smartly",
+            "Top ELSS Direct funds",
+            "STCG vs LTCG impact",
         )
         else -> listOf(
-            "Give a crisp 3-line summary of my portfolio risk",
-            "Am I on track for my active goals?",
-            "Suggest a ₹10K test trade for my Playground",
+            "Portfolio risk in 3 lines",
+            "Am I on track for goals?",
+            "Suggest a ₹10K test trade",
         )
     }
+}
+
+private fun formatModelPillLabel(provider: String, modelId: String, models: List<ModelOption>): String {
+    val matched = models.firstOrNull { it.modelId.equals(modelId, ignoreCase = true) }
+    if (matched != null && matched.label.isNotBlank()) return matched.label
+    if (modelId.isNotBlank()) {
+        return modelId
+            .split("-")
+            .joinToString(" ") { part ->
+                part.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+            }
+    }
+    return provider.replaceFirstChar { it.uppercase() }.ifBlank { "Model" }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiChatScreen(
     initialPrompt: String = "",
+    activeProvider: String = "gemini",
+    activeModelId: String = "gemini-3.1-flash-lite",
+    availableModels: List<ModelOption> = emptyList(),
     onConsumeInitialPrompt: () -> Unit = {},
+    onSelectModel: (provider: String, modelId: String) -> Unit = { _, _ -> },
     onSendMessage: suspend (prompt: String) -> Pair<Boolean, String>,
     onCopyPrompt: (label: String, text: String) -> Unit = { _, _ -> },
-    onOpenUrl: (String) -> Unit = {},
     onOpenAiSetup: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -168,13 +173,19 @@ fun AiChatScreen(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val accent = if (isDark) colors.blue else MaterialTheme.colorScheme.primary
 
+    val modelCatalog = remember(availableModels) {
+        if (availableModels.isNotEmpty()) availableModels else FALLBACK_MODELS
+    }
+    var selectedProvider by remember(activeProvider) { mutableStateOf(activeProvider) }
+    var selectedModelId by remember(activeModelId) { mutableStateOf(activeModelId) }
+    var showModelMenu by remember { mutableStateOf(false) }
+
     val messages = remember { mutableStateListOf<ChatMessage>() }
     var inputText by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
-    var showPromptsStrip by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("") }
 
-    // Text-to-Speech (TTS) — 100% built-in Android API
+    // Text-to-Speech (TTS) — built-in Android API
     var ttsReady by remember { mutableStateOf(false) }
     var autoSpeak by remember { mutableStateOf(false) }
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
@@ -237,7 +248,7 @@ fun AiChatScreen(
         speakingMessageId = null
     }
 
-    // Speech-to-Text (STT) — 100% built-in Android API
+    // Speech-to-Text (STT) — built-in Android API
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -259,7 +270,7 @@ fun AiChatScreen(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask ArthaSutra AI…")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask anything…")
         }
         try {
             speechLauncher.launch(intent)
@@ -271,16 +282,14 @@ fun AiChatScreen(
     }
 
     fun sendPrompt(rawPrompt: String) {
-        val clean = rawPrompt.trim()
+        val clean = rawPrompt.trim().replace("\n", " ")
         if (clean.isBlank() || isSending) return
         inputText = ""
         voiceStatus = ""
-        showPromptsStrip = false
         messages.add(ChatMessage(isUser = true, text = clean))
         isSending = true
         scope.launch {
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
-            // Keep replies token-light and crisp while displaying only the user's clean text
             val backendPrompt = "$clean\n\n[Reply crisply in 3-5 short bullet lines, token-light, Indian market context.]"
             val (ok, replyText) = runCatching { onSendMessage(backendPrompt) }
                 .getOrElse { false to (it.message ?: "Network error. Please try again.") }
@@ -314,232 +323,256 @@ fun AiChatScreen(
             .fillMaxSize()
             .imePadding(),
     ) {
-        // Compact Top Utility Bar: Voice Read Toggle + Sample Prompts Toggle + Clear + AI Setup
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilterChip(
-                        selected = autoSpeak || speakingMessageId != null,
-                        onClick = {
-                            if (speakingMessageId != null) {
-                                stopSpeaking()
-                            } else {
-                                autoSpeak = !autoSpeak
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(
-                                if (speakingMessageId != null) Icons.Rounded.Stop
-                                else if (autoSpeak) Icons.Rounded.VolumeUp
-                                else Icons.Rounded.VolumeOff,
-                                contentDescription = "Voice playback",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        label = {
-                            Text(
-                                if (speakingMessageId != null) "Stop" else if (autoSpeak) "Voice On" else "Voice Off",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
-                    )
-                    if (messages.isNotEmpty()) {
-                        FilterChip(
-                            selected = showPromptsStrip,
-                            onClick = { showPromptsStrip = !showPromptsStrip },
-                            leadingIcon = {
-                                Icon(
-                                    if (showPromptsStrip) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = "Sample prompts",
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            label = { Text("Prompts", style = MaterialTheme.typography.labelSmall) },
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (messages.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                stopSpeaking()
-                                messages.clear()
-                            },
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear chat", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    IconButton(
-                        onClick = onOpenAiSetup,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "AI Setup", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-
-        // Collapsible Keywords + MCP Sample Questions strip when chat is active
-        AnimatedVisibility(visible = messages.isNotEmpty() && showPromptsStrip) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                KeywordsRow(
-                    onPickKeyword = { kw ->
-                        inputText = if (inputText.isBlank()) "Tell me about my $kw" else "${inputText.trim()} $kw"
-                    },
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MCP_SAMPLE_QUESTIONS.forEach { q ->
-                        AssistChip(
-                            onClick = { sendPrompt(q) },
-                            label = { Text(q, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Main Chat / Empty-State Content
-        LazyColumn(
-            state = listState,
+        // Sleek Gemini-style Top Row: Model Picker Pill + Voice / Clear
+        Row(
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (messages.isEmpty()) {
-                // Hero Greeting Card
-                item {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.10f)),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
-                        modifier = Modifier.fillMaxWidth(),
+            Box {
+                Surface(
+                    onClick = { showModelMenu = true },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                IconBadge(Icons.Rounded.AutoAwesome, accent)
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = formatModelPillLabel(selectedProvider, selectedModelId, modelCatalog),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            Icons.Rounded.ExpandMore,
+                            contentDescription = "Switch model",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showModelMenu,
+                    onDismissRequest = { showModelMenu = false },
+                ) {
+                    modelCatalog.forEach { opt ->
+                        val isActive = opt.modelId.equals(selectedModelId, ignoreCase = true)
+                        DropdownMenuItem(
+                            text = {
                                 Column {
                                     Text(
-                                        "ArthaSutra AI Chat",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        opt.label.ifBlank { opt.modelId },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                     )
                                     Text(
-                                        "Crisp, token-light answers with voice I/O",
+                                        opt.providerLabel.ifBlank { opt.provider.replaceFirstChar { it.uppercase() } } +
+                                            if (opt.badge.isNotBlank()) " · ${opt.badge}" else "",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Tappable MCP Keywords Row
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Quick Keywords",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                        KeywordsRow(
-                            onPickKeyword = { kw ->
-                                inputText = if (inputText.isBlank()) "Tell me about my $kw" else "${inputText.trim()} $kw"
+                            },
+                            trailingIcon = if (isActive) {
+                                {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                selectedProvider = opt.provider
+                                selectedModelId = opt.modelId
+                                showModelMenu = false
+                                onSelectModel(opt.provider, opt.modelId)
                             },
                         )
                     }
-                }
-
-                // Tappable MCP Best-Hit Sample Question Cards
-                item {
-                    Text(
-                        "Best-Hit Sample Questions",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 2.dp),
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Manage API Keys…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        onClick = {
+                            showModelMenu = false
+                            onOpenAiSetup()
+                        },
                     )
                 }
-                items(MCP_SAMPLE_QUESTIONS) { q ->
-                    Surface(
-                        onClick = { sendPrompt(q) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth(),
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                IconButton(
+                    onClick = {
+                        if (speakingMessageId != null) stopSpeaking() else autoSpeak = !autoSpeak
+                    },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        if (speakingMessageId != null) Icons.Rounded.Stop
+                        else if (autoSpeak) Icons.Rounded.VolumeUp
+                        else Icons.Rounded.VolumeOff,
+                        contentDescription = "Voice playback",
+                        tint = if (autoSpeak || speakingMessageId != null) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                if (messages.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            stopSpeaking()
+                            messages.clear()
+                        },
+                        modifier = Modifier.size(36.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "Clear chat",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Main Chat Content or Calm Centered Empty State
+        if (messages.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Rounded.AutoAwesome,
                                 contentDescription = null,
                                 tint = accent,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(22.dp),
                             )
-                            Text(
-                                q,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f),
-                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Hello!",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "Ready to invest smarter?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    // Compact 2×2 Sample Prompts Grid
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        SAMPLE_PROMPTS.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { prompt ->
+                                    Surface(
+                                        onClick = { sendPrompt(prompt) },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(72.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(12.dp),
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            Text(
+                                                prompt,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-
-                // External AI Quick Row
-                item {
-                    ExternalAiStrip(
-                        prompt = inputText.ifBlank { MCP_SAMPLE_QUESTIONS.first() },
-                        onCopyPrompt = onCopyPrompt,
-                        onOpenUrl = onOpenUrl,
-                    )
-                }
-            } else {
-                items(messages, key = { it.id }) { msg ->
-                    ChatBubble(
+            }
+        } else {
+            val latestAiIndex = messages.indexOfLast { !it.isUser }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+            ) {
+                itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
+                    GeminiStyleMessageRow(
                         message = msg,
+                        showNextQuestions = !msg.isUser && idx == latestAiIndex && !isSending,
                         isSpeaking = speakingMessageId == msg.id,
                         ttsReady = ttsReady,
+                        accent = accent,
                         onSpeakToggle = { speakMessage(msg) },
-                        onCopy = { onCopyPrompt("AI Reply", msg.text) },
+                        onCopy = { onCopyPrompt("Reply", msg.text) },
                         onPickNextQuestion = { q -> sendPrompt(q) },
                     )
                 }
@@ -547,13 +580,15 @@ fun AiChatScreen(
                 if (isSending) {
                     item {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp),
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = accent,
+                            )
                             Text(
                                 "Thinking…",
                                 style = MaterialTheme.typography.bodySmall,
@@ -561,16 +596,6 @@ fun AiChatScreen(
                             )
                         }
                     }
-                }
-
-                // Compact External AI strip at bottom of conversation
-                item {
-                    val lastUserText = messages.lastOrNull { it.isUser }?.text.orEmpty()
-                    ExternalAiStrip(
-                        prompt = inputText.ifBlank { lastUserText.ifBlank { MCP_SAMPLE_QUESTIONS.first() } },
-                        onCopyPrompt = onCopyPrompt,
-                        onOpenUrl = onOpenUrl,
-                    )
                 }
             }
         }
@@ -580,74 +605,69 @@ fun AiChatScreen(
                 voiceStatus,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.amber,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
             )
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-        // Input Bar with Mic (STT) + TextField + Send
-        Row(
+        // Floating Rounded Bottom Composer Pill (Gemini-style)
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            IconButton(
-                onClick = { launchVoiceInput() },
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-                modifier = Modifier.size(44.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Voice input")
-            }
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = { inputText = it },
-                placeholder = { Text("Ask about portfolio, MF, SIP…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                singleLine = false,
-                maxLines = 3,
-                shape = RoundedCornerShape(22.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendPrompt(inputText) }),
-                modifier = Modifier.weight(1f),
-            )
-            FilledIconButton(
-                onClick = { sendPrompt(inputText) },
-                enabled = inputText.isNotBlank() && !isSending,
-                modifier = Modifier.size(44.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeywordsRow(onPickKeyword: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        MCP_KEYWORDS.forEach { kw ->
-            Surface(
-                onClick = { onPickKeyword(kw) },
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-            ) {
-                Text(
-                    kw,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (inputText.isEmpty()) {
+                        Text(
+                            "Ask anything…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    BasicTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(accent),
+                        maxLines = 4,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { sendPrompt(inputText) }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                IconButton(
+                    onClick = { launchVoiceInput() },
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Voice input", modifier = Modifier.size(20.dp))
+                }
+                FilledIconButton(
+                    onClick = { sendPrompt(inputText) },
+                    enabled = inputText.isNotBlank() && !isSending,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                }
             }
         }
     }
@@ -655,71 +675,92 @@ private fun KeywordsRow(onPickKeyword: (String) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChatBubble(
+private fun GeminiStyleMessageRow(
     message: ChatMessage,
+    showNextQuestions: Boolean,
     isSpeaking: Boolean,
     ttsReady: Boolean,
+    accent: androidx.compose.ui.graphics.Color,
     onSpeakToggle: () -> Unit,
     onCopy: () -> Unit,
     onPickNextQuestion: (String) -> Unit,
 ) {
     val colors = semanticColors()
-    val alignment = if (message.isUser) Alignment.End else Alignment.Start
-    val bubbleColor = when {
-        message.isUser -> MaterialTheme.colorScheme.primary
-        message.isError -> colors.red.copy(alpha = 0.12f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-    }
-    val textColor = when {
-        message.isUser -> MaterialTheme.colorScheme.onPrimary
-        message.isError -> colors.red
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    val shape = if (message.isUser) {
-        RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
-    } else {
-        RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp)
-    }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = alignment,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Surface(
-            color = bubbleColor,
-            shape = shape,
-            border = if (message.isError) BorderStroke(1.dp, colors.red.copy(alpha = 0.35f)) else null,
-            modifier = Modifier.widthIn(max = 320.dp),
+    if (message.isUser) {
+        // Right-aligned clean user pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
+                modifier = Modifier.widthIn(max = 290.dp),
+            ) {
                 Text(
                     message.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = textColor,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 )
-                if (!message.isUser) {
-                    Spacer(Modifier.height(6.dp))
+            }
+        }
+    } else {
+        // Left-aligned borderless minimal AI reply
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (message.isError) colors.red.copy(alpha = 0.14f)
+                            else accent.copy(alpha = 0.14f),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (message.isError) colors.red else accent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        message.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (message.isError) colors.red else MaterialTheme.colorScheme.onSurface,
+                    )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (ttsReady && !message.isError) {
                             IconButton(
                                 onClick = onSpeakToggle,
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
                                     if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
                                     contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
                                     modifier = Modifier.size(16.dp),
-                                    tint = if (isSpeaking) colors.blue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (isSpeaking) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                         IconButton(
                             onClick = onCopy,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(30.dp),
                         ) {
                             Icon(
                                 Icons.Rounded.ContentCopy,
@@ -731,99 +772,30 @@ private fun ChatBubble(
                     }
                 }
             }
-        }
 
-        // 2-3 Clickable Next Question Chips after every AI reply
-        if (!message.isUser && message.nextQuestions.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(end = 16.dp),
-            ) {
-                message.nextQuestions.take(3).forEach { nextQ ->
-                    Surface(
-                        onClick = { onPickNextQuestion(nextQ) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                    ) {
-                        Text(
-                            nextQ,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExternalAiStrip(
-    prompt: String,
-    onCopyPrompt: (label: String, text: String) -> Unit,
-    onOpenUrl: (String) -> Unit,
-) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "External AI (Gemini / Claude / ChatGPT)",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(
-                    onClick = { onCopyPrompt("AI Chat Prompt", prompt) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            if (showNextQuestions && message.nextQuestions.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 34.dp),
                 ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Copy", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    "Gemini" to "https://gemini.google.com/app",
-                    "Claude" to "https://claude.ai/new",
-                    "ChatGPT" to "https://chatgpt.com/",
-                ).forEach { (label, url) ->
-                    FilledTonalButton(
-                        onClick = {
-                            onCopyPrompt("AI Chat Prompt", prompt)
-                            onOpenUrl(url)
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(label, style = MaterialTheme.typography.labelSmall)
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
+                    message.nextQuestions.take(3).forEach { nextQ ->
+                        Surface(
+                            onClick = { onPickNextQuestion(nextQ) },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                nextQ,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
