@@ -86,6 +86,7 @@ fun AiHubTab(
     investorLevels: List<JSONObject> = emptyList(),
     isRefreshing: Boolean = false,
     isRunningAgent: Boolean = false,
+    agentJobRunning: Boolean = isRunningAgent,
     refreshingSource: String = "",
     onRefresh: () -> Unit,
     onRefreshSource: (sourceId: String) -> Unit = { onRefresh() },
@@ -360,6 +361,33 @@ fun AiHubTab(
                                     color = if (agentFeedbackIsError) colors.red else colors.green,
                                     modifier = Modifier.padding(10.dp),
                                 )
+                            }
+                        }
+
+                        if (agentJobRunning) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = colors.blue.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, colors.blue.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.blue,
+                                    )
+                                    Text(
+                                        "Agent running in background…",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.blue,
+                                    )
+                                }
                             }
                         }
 

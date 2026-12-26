@@ -99,10 +99,12 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.ui.platform.LocalContext
 import com.arthasutra.app.data.AgentParsers
 import com.arthasutra.app.data.LocalDataCache
+import com.arthasutra.app.data.QuizLibraryStore
 import com.arthasutra.app.ui.PlaygroundTab
 import com.arthasutra.app.ui.SimOrderRequest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -284,6 +286,7 @@ private fun ArthaSutraRoot(
 
     val context = LocalContext.current
     val dataCache = remember(context) { LocalDataCache(context) }
+    val quizStore = remember(context) { QuizLibraryStore.getInstance(context) }
     var alertsStatus by remember { mutableStateOf(JSONObject()) }
     var aiStatusJson by remember { mutableStateOf(JSONObject()) }
     var refreshingAiSource by remember { mutableStateOf("") }
@@ -302,6 +305,8 @@ private fun ArthaSutraRoot(
     var simulationJson by remember { mutableStateOf(JSONObject()) }
     var showSimulation by remember { mutableStateOf(false) }
     var isRunningAgent by remember { mutableStateOf(false) }
+    var agentJobRunning by remember { mutableStateOf(false) }
+    var activeJobId by remember { mutableStateOf("") }
     var isNotifyingResearch by remember { mutableStateOf(false) }
     var kiteConnected by remember { mutableStateOf(false) }
 
@@ -629,11 +634,81 @@ private fun ArthaSutraRoot(
         }
     }
 
+    suspend fun syncGameProgressSilently() {
+        val tok = tokenStore.accessToken
+        if (tok.isBlank()) return
+        runCatching {
+            val activeLevel = investorLevelJson.optString("id").ifBlank { "rookie" }
+            val payload = quizStore.toSyncPayload(activeLevel)
+            val res = ArthaSutraApi.syncGameProgress(tok, payload)
+            if (res.ok) {
+                quizStore.applyServerProgress(res.json)
+            }
+        }
+    }
+
+    fun triggerAsyncAgentRun() {
+        if (agentJobRunning || isRunningAgent) return
+        val tok = tokenStore.accessToken
+        if (tok.isBlank()) return
+        scope.launch {
+            isRunningAgent = true
+            agentJobRunning = true
+            try {
+                val res = ArthaSutraApi.runAgentAsync(tok, force = false)
+                if (!res.ok) {
+                    snackbar.showSnackbar(res.error.ifBlank { "Could not start agent run" })
+                    return@launch
+                }
+                val jobId = res.json.optString("jobId").ifBlank { res.json.optString("id") }
+                if (jobId.isNotBlank() && res.statusCode == 202) {
+                    activeJobId = jobId
+                    snackbar.showSnackbar("Agent running in background…")
+                    var finalStatus = "queued"
+                    for (attempt in 0 until 12) {
+                        delay(2500)
+                        val jobRes = ArthaSutraApi.getAgentJob(tok, jobId)
+                        if (!jobRes.ok) continue
+                        val st = jobRes.json.optString("status")
+                            .ifBlank { jobRes.json.optJSONObject("job")?.optString("status").orEmpty() }
+                            .lowercase()
+                        finalStatus = st
+                        if (st in listOf("completed", "done", "succeeded", "success")) {
+                            refreshAll()
+                            snackbar.showSnackbar("Agent run complete — suggestions updated!")
+                            return@launch
+                        }
+                        if (st in listOf("failed", "error")) {
+                            val errMsg = jobRes.json.optString("error")
+                                .ifBlank { jobRes.json.optJSONObject("job")?.optString("error").orEmpty() }
+                                .ifBlank { "Agent run failed" }
+                            snackbar.showSnackbar(errMsg)
+                            return@launch
+                        }
+                    }
+                    if (finalStatus !in listOf("completed", "failed")) {
+                        snackbar.showSnackbar("Agent still running — pull to refresh in a moment.")
+                    }
+                } else {
+                    // Immediate 200 completion fallback
+                    refreshAll()
+                    snackbar.showSnackbar(res.json.optString("message").ifBlank { "Agent run complete!" })
+                }
+            } finally {
+                activeJobId = ""
+                agentJobRunning = false
+                isRunningAgent = false
+            }
+        }
+    }
+
     LaunchedEffect(isLoggedIn) {
         if (isLoggedIn) {
             loadFromCache(userId)
-            if (!dataCache.hasCache(userId)) {
+            // Soft background refresh without blocking cached UI + silent game sync once on load
+            scope.launch {
                 refreshAll()
+                syncGameProgressSilently()
             }
         }
     }
@@ -995,6 +1070,8 @@ private fun ArthaSutraRoot(
                             marketTodayJson = JSONObject()
                             refreshingAiSource = ""
                             isRunningAgent = false
+                            agentJobRunning = false
+                            activeJobId = ""
                             isNotifyingResearch = false
                         },
                     )
@@ -1145,16 +1222,7 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                                 onRunAgentNow = {
-                                    scope.launch {
-                                        isRunningAgent = true
-                                        try {
-                                            val r = AgentRepository.runNow(tokenStore.accessToken)
-                                            if (r.ok) refreshAll()
-                                            snackbar.showSnackbar(if (r.ok) r.message else r.error)
-                                        } finally {
-                                            isRunningAgent = false
-                                        }
-                                    }
+                                    triggerAsyncAgentRun()
                                 },
                                 onNotifyAllResearch = {
                                     scope.launch {
@@ -1191,9 +1259,13 @@ private fun ArthaSutraRoot(
                                 agentSuggestions = agentHubState.suggestions,
                                 gameStateJson = gameStateJson,
                                 investorLevelJson = investorLevelJson,
+                                quizStore = quizStore,
                                 isRefreshing = isRefreshing,
                                 onRefresh = {
                                     scope.launch { refreshPlayground() }
+                                },
+                                onSyncGameProgress = {
+                                    scope.launch { syncGameProgressSilently() }
                                 },
                                 onPrefetchGame = {
                                     scope.launch {
@@ -1360,6 +1432,7 @@ private fun ArthaSutraRoot(
                                 investorLevels = investorLevelsList,
                                 isRefreshing = isRefreshing,
                                 isRunningAgent = isRunningAgent,
+                                agentJobRunning = agentJobRunning,
                                 refreshingSource = refreshingAiSource,
                                 onRefresh = { scope.launch { refreshAll() } },
                                 onSelectInvestorLevel = { levelId, onDone ->
@@ -1413,16 +1486,7 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                                 onRunAgentNow = {
-                                    scope.launch {
-                                        isRunningAgent = true
-                                        try {
-                                            val r = AgentRepository.runNow(tokenStore.accessToken)
-                                            if (r.ok) refreshAll()
-                                            snackbar.showSnackbar(if (r.ok) r.message else r.error)
-                                        } finally {
-                                            isRunningAgent = false
-                                        }
-                                    }
+                                    triggerAsyncAgentRun()
                                 },
                                 onApproveExtraRuns = { extra ->
                                     scope.launch {

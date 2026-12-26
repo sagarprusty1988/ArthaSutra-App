@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,7 +56,9 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -65,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,12 +81,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arthasutra.app.data.QuizLibraryStore
+import com.arthasutra.app.data.QuizRecommendation
+import com.arthasutra.app.data.QuizScenario
 import com.arthasutra.app.data.ResearchSuggestion
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -205,8 +213,10 @@ fun PlaygroundTab(
     agentSuggestions: List<ResearchSuggestion> = emptyList(),
     gameStateJson: JSONObject = JSONObject(),
     investorLevelJson: JSONObject = JSONObject(),
+    quizStore: QuizLibraryStore? = null,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
+    onSyncGameProgress: () -> Unit = {},
     onStartGame: (topic: String, newSession: Boolean, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, _, cb -> cb(false, JSONObject(), "Unavailable") },
     onPrefetchGame: () -> Unit = {},
     onAnswerGame: (optionId: String, message: String, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, _, cb -> cb(false, JSONObject(), "Unavailable") },
@@ -242,7 +252,15 @@ fun PlaygroundTab(
     var expandedKey by remember { mutableStateOf<String?>(null) }
     var showEditCapital by remember { mutableStateOf(false) }
 
-    // Arena Game local state (hydrated from gameStateJson & updated on each turn)
+    // Local-first 500-scenario offline quiz store (<5ms transitions, zero AI tokens)
+    val context = LocalContext.current
+    val resolvedQuizStore = remember(context, quizStore) { quizStore ?: QuizLibraryStore.getInstance(context) }
+    var localProgress by remember(resolvedQuizStore) { mutableStateOf(resolvedQuizStore.getProgress()) }
+    var localSessionQueue by remember { mutableStateOf<List<QuizScenario>>(emptyList()) }
+    var localSessionIndex by remember { mutableStateOf(0) }
+    var showMoreInfoSheet by remember { mutableStateOf(false) }
+
+    // Arena Game local state
     var localGameScenario by remember { mutableStateOf<JSONObject?>(null) }
     var localLastAnswer by remember { mutableStateOf<JSONObject?>(null) }
     var localEliminatedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -271,51 +289,32 @@ fun PlaygroundTab(
     val aiProvider = aiStatusObj?.optString("provider").orEmpty()
     val aiModelId = aiStatusObj?.optString("modelId").orEmpty()
 
-    val gameScore = stateObj.optInt("score", 0)
-    val gameStreak = stateObj.optInt("streak", 0)
-    val sessionObj = stateObj.optJSONObject("session") ?: gameStateJson.optJSONObject("session")
-    val sessionTotal = sessionObj?.optInt("totalQuestions", SESSION_TOTAL_QUESTIONS)
-        ?.takeIf { it > 0 } ?: SESSION_TOTAL_QUESTIONS
-    val backendSessionRounds = remember(sessionObj, stateObj) {
-        parseSessionRounds(
-            sessionObj?.optJSONArray("rounds")
-                ?: sessionObj?.optJSONArray("results")
-                ?: stateObj.optJSONArray("sessionResults"),
-        )
+    val levelObj = investorLevelJson.takeIf { it.length() > 0 }
+        ?: gameStateJson.optJSONObject("level")
+        ?: JSONObject()
+    val activeLevelId = remember(levelObj) {
+        QuizLibraryStore.normalizeLevelId(levelObj.optString("id").ifBlank { levelObj.optString("name") })
     }
-    val sessionRounds = if (localSessionRounds.size >= backendSessionRounds.size) localSessionRounds else backendSessionRounds
-    val sessionComplete = localSessionComplete ||
-        (localLastAnswer?.optBoolean("sessionComplete", false) == true) ||
-        (sessionObj?.optBoolean("complete", false) == true) ||
-        (sessionObj?.optBoolean("sessionComplete", false) == true) ||
-        (stateObj.optBoolean("sessionComplete", false))
-
-    val activeMission = localMission
-        ?: parsePlaygroundMission(localLastAnswer?.optJSONObject("playgroundMission"))
-        ?: parsePlaygroundMission(gameStateJson.optJSONObject("playgroundMission"))
-        ?: parsePlaygroundMission(stateObj.optJSONObject("playgroundMission"))
-        ?: parsePlaygroundMission(sessionObj?.optJSONObject("playgroundMission"))
-
-    val currentScenario = localGameScenario
-        ?: stateObj.optJSONObject("activeScenario")
-        ?: stateObj.optJSONObject("currentScenario")
-        ?: stateObj.optJSONObject("scenario")
-    val levelObj = gameStateJson.optJSONObject("level")?.takeIf { it.length() > 0 } ?: investorLevelJson
-    val levelName = levelObj.optString("name").ifBlank { "Rookie" }
+    val levelName = levelObj.optString("name").ifBlank { QuizLibraryStore.levelDisplayName(activeLevelId) }
     val levelBadge = levelObj.optString("badge").ifBlank { "Hungriest" }
+    val mastery = remember(activeLevelId, localProgress) {
+        resolvedQuizStore.getLevelMastery(activeLevelId)
+    }
 
-    // Sync local round state when scenario changes from backend refresh
-    val activeScenarioId = currentScenario?.optString("id").orEmpty()
-    LaunchedEffect(activeScenarioId) {
-        if (currentScenario != null && localGameScenario == null) {
-            localEliminatedIds = jsonArrayToStringSet(currentScenario.optJSONArray("eliminatedOptionIds"))
-            localAttemptsUsed = currentScenario.optInt("attemptsUsed", localEliminatedIds.size)
-            localRoundResolved = currentScenario.optBoolean("roundResolved", false)
-            localRoundStatus = currentScenario.optString("status").lowercase()
-            if (localRoundResolved) {
-                localCorrectOptionId = currentScenario.optString("correctOptionId").lowercase()
-            }
-        }
+    val gameScore = maxOf(localProgress.score, stateObj.optInt("score", 0))
+    val gameStreak = localProgress.streak
+    val sessionTotal = SESSION_TOTAL_QUESTIONS
+    val sessionRounds = localSessionRounds
+    val sessionComplete = localSessionComplete
+
+    val activeQuizScenario = localSessionQueue.getOrNull(localSessionIndex)
+    val currentScenario = activeQuizScenario?.let { localGameScenario ?: it.toJsonObject() }
+        ?: localGameScenario
+    val activeMission = localMission
+
+    // Refresh local progress snapshot whenever gameStateJson updates from server sync
+    LaunchedEffect(gameStateJson) {
+        localProgress = resolvedQuizStore.getProgress()
     }
 
     val startingCash = simulationJson.optDouble("startingCash", 1_000_000.0)
@@ -370,104 +369,159 @@ fun PlaygroundTab(
         }
     }
 
+    fun toGameRec(rec: QuizRecommendation?): GameRecommendation? {
+        rec ?: return null
+        return GameRecommendation(
+            symbol = rec.symbol,
+            name = rec.name,
+            exchange = rec.exchange,
+            assetType = rec.assetType,
+            mode = rec.mode,
+            suggestedAmount = rec.suggestedAmount,
+            suggestedQty = rec.suggestedQty,
+            reason = rec.reason,
+        )
+    }
+
+    fun buildLocalMission(queue: List<QuizScenario>): PlaygroundMissionData? {
+        val recs = queue.mapNotNull { toGameRec(it.recommendation) }.distinctBy { it.symbol }
+        val primary = recs.firstOrNull() ?: return null
+        val secondary = recs.drop(1).firstOrNull()
+        val wins = localSessionRounds.count { it.won }
+        return PlaygroundMissionData(
+            title = if (wins >= 4) "Sharp Run! Practice Your Picks" else "Turn Insights Into Action",
+            summary = "You scored $wins/$sessionTotal on $levelName. Try these practice picks in the Simulator with dummy ₹.",
+            primaryPick = primary,
+            secondaryPick = secondary,
+        )
+    }
+
     fun triggerStartGame(newSession: Boolean) {
-        gameBusy = true
         gameError = ""
-        onStartGame(selectedTopic, newSession) { ok, res, err ->
-            gameBusy = false
-            if (ok) {
-                applyNewScenario(res.optJSONObject("scenario"), clearSession = newSession)
-                val completeFromRes = res.optBoolean("sessionComplete", false)
-                if (completeFromRes) {
-                    localSessionComplete = true
-                    localMission = parsePlaygroundMission(res.optJSONObject("playgroundMission"))
-                }
+        if (newSession || localSessionQueue.isEmpty()) {
+            val freshQueue = resolvedQuizStore.buildSession(
+                levelId = activeLevelId,
+                topic = selectedTopic,
+                size = SESSION_TOTAL_QUESTIONS,
+            )
+            if (freshQueue.isEmpty()) {
+                gameError = "Local quiz library unavailable."
+                return
+            }
+            localSessionQueue = freshQueue
+            localSessionIndex = 0
+            applyNewScenario(freshQueue.first().toJsonObject(), clearSession = true)
+        } else {
+            val nextIdx = localSessionIndex + 1
+            if (nextIdx >= localSessionQueue.size) {
+                localSessionComplete = true
+                localMission = buildLocalMission(localSessionQueue)
+                onSyncGameProgress()
             } else {
-                gameError = err.ifBlank { "Could not start round" }
+                localSessionIndex = nextIdx
+                applyNewScenario(localSessionQueue[nextIdx].toJsonObject(), clearSession = false)
             }
         }
     }
 
-    fun handleAnswerResult(userMoveText: String, chosenOptionId: String, res: JSONObject) {
-        localLastAnswer = res
-        val respStatus = res.optString("status").lowercase()
-        val respElim = jsonArrayToStringSet(res.optJSONArray("eliminatedOptionIds"))
-        val attemptsUsedVal = res.optInt("attemptsUsed", if (respStatus == "retry") 1 else (localAttemptsUsed + 1).coerceAtMost(MAX_ATTEMPTS))
-        val attemptsLeftVal = res.optInt("attemptsLeft", (MAX_ATTEMPTS - attemptsUsedVal).coerceAtLeast(0))
-        val resolvedVal = when {
-            res.has("roundResolved") -> res.optBoolean("roundResolved", false)
-            respStatus == "retry" -> false
-            respStatus == "resolved" || respStatus == "correct" || respStatus == "failed" -> true
-            else -> attemptsLeftVal <= 0 || res.optString("verdict").lowercase() in listOf("sharp", "solid", "win", "correct", "great", "disciplined")
+    fun submitLocalAnswer(optionId: String, userMoveText: String) {
+        val scen = activeQuizScenario ?: return
+        if (localRoundResolved) return
+        val normOpt = optionId.trim().lowercase()
+        val correctId = scen.correctOptionId.lowercase()
+        val isCorrect = when {
+            normOpt.isNotBlank() -> normOpt == correctId
+            else -> {
+                val correctLabel = scen.options.firstOrNull { it.id.equals(correctId, true) }?.label.orEmpty().lowercase()
+                val moveLow = userMoveText.trim().lowercase()
+                val keywords = correctLabel.split(Regex("[^a-z0-9]+")).filter { it.length >= 4 }
+                keywords.isNotEmpty() && keywords.count { moveLow.contains(it) } >= 1
+            }
         }
 
-        localAttemptsUsed = attemptsUsedVal
-        localRoundResolved = resolvedVal
-        localRoundStatus = if (resolvedVal) "resolved" else if (respStatus.isNotBlank()) respStatus else "retry"
+        val outcome = if (normOpt.isNotBlank()) scen.outcomes[normOpt] else null
+        val nextAttempts = (localAttemptsUsed + 1).coerceAtMost(MAX_ATTEMPTS)
+        localAttemptsUsed = nextAttempts
 
-        val mergedElim = localEliminatedIds.toMutableSet()
-        mergedElim.addAll(respElim)
-        if (!resolvedVal && chosenOptionId.isNotBlank()) {
-            mergedElim.add(chosenOptionId.lowercase())
+        if (!isCorrect && nextAttempts < MAX_ATTEMPTS) {
+            // Attempt 1 wrong: witty roast + hint, eliminate wrong choice, NEVER reveal answer
+            localRoundStatus = "retry"
+            localRoundResolved = false
+            localCorrectOptionId = ""
+            if (normOpt.isNotBlank()) {
+                localEliminatedIds = localEliminatedIds + normOpt
+            }
+            localRoastMessage = outcome?.reply?.takeIf { it.isNotBlank() }
+                ?: scen.humorFail.ifBlank { "Ooh, market trap spotted! Not quite — take another shot." }
+            localHintMessage = scen.retryHint.ifBlank { "Re-read the risk vs reward before locking in." }
+            return
         }
-        localEliminatedIds = mergedElim
 
-        val replyText = res.optString("reply").ifBlank { res.optString("explanation") }
-        val punchlineText = res.optString("punchline").ifBlank { res.optString("roast") }
-        val hintText = res.optString("hint")
-        val verdictText = res.optString("verdict").ifBlank { if (resolvedVal) "LOGGED" else "RETRY" }
-        val scoreDelta = res.optInt("scoreDelta", 0)
-
-        if (!resolvedVal) {
-            localRoastMessage = punchlineText.ifBlank { replyText.ifBlank { "Ooh, market trap spotted! Not quite — take another shot." } }
-            localHintMessage = hintText.ifBlank { res.optString("followUpQuestion") }
-            localCorrectOptionId = "" // Strictly never reveal on Attempt 1 retry
+        // Round resolved (either correct on attempt 1/2, or attempt 2 wrong)
+        localRoundStatus = "resolved"
+        localRoundResolved = true
+        localCorrectOptionId = correctId
+        val delta = when {
+            isCorrect && nextAttempts == 1 -> outcome?.scoreDelta?.takeIf { it > 0 } ?: 20
+            isCorrect -> 10
+            else -> outcome?.scoreDelta?.takeIf { it < 0 } ?: -5
+        }
+        val verdictText = if (isCorrect) {
+            if (nextAttempts == 1) "sharp" else "solid"
         } else {
-            localCorrectOptionId = res.optString("correctOptionId").lowercase()
-                .ifBlank { res.optJSONObject("scenario")?.optString("correctOptionId").orEmpty().lowercase() }
-            localRoastMessage = punchlineText
-            localHintMessage = hintText
-
-            val scenEmoji = currentScenario?.optString("emoji").orEmpty().ifBlank { "🎯" }
-            val scenTitle = currentScenario?.optString("title").orEmpty().ifBlank { "Q${sessionRounds.size + 1}" }
-            val wonRound = when {
-                res.has("correct") -> res.optBoolean("correct", false)
-                res.has("won") -> res.optBoolean("won", false)
-                else -> verdictText.lowercase() in listOf("sharp", "solid", "win", "correct", "great", "disciplined") ||
-                    (localCorrectOptionId.isNotBlank() && chosenOptionId.lowercase() == localCorrectOptionId)
-            }
-            val nextRoundEntry = SessionRoundResult(
-                roundNumber = sessionRounds.size + 1,
-                emoji = scenEmoji,
-                title = scenTitle,
-                verdict = verdictText.lowercase(),
-                scoreDelta = scoreDelta,
-                won = wonRound,
-            )
-            if (localSessionRounds.size < sessionTotal) {
-                localSessionRounds = localSessionRounds + nextRoundEntry
-            }
-
-            val consequence = GameConsequence(
-                userMove = userMoveText,
-                verdict = verdictText,
-                scoreDelta = scoreDelta,
-                reply = replyText,
-                punchline = punchlineText,
-                hint = hintText,
-                followUpQuestion = res.optString("followUpQuestion"),
-                status = localRoundStatus,
-                roundResolved = true,
-                recommendation = parseGameRecommendation(res.optJSONObject("recommendation")),
-            )
-            localGameTurns = listOf(consequence) + localGameTurns
-
-            val sessComplete = res.optBoolean("sessionComplete", false)
-            if (sessComplete || localSessionRounds.size >= sessionTotal) {
-                localSessionComplete = true
-                parsePlaygroundMission(res.optJSONObject("playgroundMission"))?.let { localMission = it }
-            }
+            "trap"
         }
+        val punch = if (isCorrect) {
+            outcome?.reply?.takeIf { it.isNotBlank() } ?: scen.humorWin
+        } else {
+            outcome?.reply?.takeIf { it.isNotBlank() } ?: scen.humorFail
+        }
+        val replyText = scen.correctExplanation.ifBlank { outcome?.reply.orEmpty() }
+
+        localRoastMessage = punch
+        localHintMessage = ""
+
+        val updatedProgress = resolvedQuizStore.recordRoundResult(
+            scenario = scen,
+            won = isCorrect,
+            scoreDelta = delta,
+        )
+        localProgress = updatedProgress
+
+        val nextRoundEntry = SessionRoundResult(
+            roundNumber = localSessionRounds.size + 1,
+            emoji = scen.emoji,
+            title = scen.title,
+            verdict = verdictText,
+            scoreDelta = delta,
+            won = isCorrect,
+        )
+        val nextRoundsList = if (localSessionRounds.size < sessionTotal) {
+            localSessionRounds + nextRoundEntry
+        } else {
+            localSessionRounds
+        }
+        localSessionRounds = nextRoundsList
+
+        val consequence = GameConsequence(
+            userMove = userMoveText,
+            verdict = verdictText,
+            scoreDelta = delta,
+            reply = replyText,
+            punchline = punch,
+            hint = "",
+            followUpQuestion = "",
+            status = "resolved",
+            roundResolved = true,
+            recommendation = toGameRec(scen.recommendation),
+        )
+        localGameTurns = listOf(consequence) + localGameTurns
+
+        if (nextRoundsList.size >= sessionTotal) {
+            localMission = buildLocalMission(localSessionQueue)
+        }
+        // Silently sync local progress up to the server profile in background
+        onSyncGameProgress()
     }
 
     LaunchedEffect(searchQuery) {
@@ -565,23 +619,72 @@ fun PlaygroundTab(
                                     }
                                     IconButton(
                                         onClick = {
-                                            gameBusy = true
-                                            gameError = ""
-                                            onResetGame { ok, _, err ->
-                                                gameBusy = false
-                                                if (ok) {
-                                                    applyNewScenario(null, clearSession = true)
-                                                    gameInputText = ""
-                                                } else {
-                                                    gameError = err.ifBlank { "Could not reset game" }
-                                                }
-                                            }
+                                            resolvedQuizStore.resetLocalProgress()
+                                            localProgress = resolvedQuizStore.getProgress()
+                                            localSessionQueue = emptyList()
+                                            localSessionIndex = 0
+                                            applyNewScenario(null, clearSession = true)
+                                            gameInputText = ""
+                                            onResetGame { _, _, _ -> }
+                                            onSyncGameProgress()
                                         },
                                         enabled = !gameBusy,
                                         modifier = Modifier.size(34.dp),
                                     ) {
                                         Icon(Icons.Rounded.Refresh, contentDescription = "Reset Game", modifier = Modifier.size(18.dp))
                                     }
+                                }
+                            }
+                            // Compact Level Mastery Progress Bar + flexible Change Level chip
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.18f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (mastery.nextLevelName != null) {
+                                                "${mastery.levelName} • ${mastery.masteredCount}/${mastery.targetForNext} → ${mastery.nextLevelName}"
+                                            } else {
+                                                "${mastery.levelName} • ${mastery.masteredCount} mastered"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = indigoAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            onClick = onOpenAiSetupTab,
+                                            shape = RoundedCornerShape(50),
+                                            color = indigoAccent.copy(alpha = 0.14f),
+                                        ) {
+                                            Text(
+                                                "Change Level",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = indigoAccent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { mastery.pct },
+                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                        color = indigoAccent,
+                                        trackColor = indigoAccent.copy(alpha = 0.15f),
+                                    )
                                 }
                             }
                             HorizontalDivider(color = indigoAccent.copy(alpha = 0.18f))
@@ -1037,9 +1140,21 @@ fun PlaygroundTab(
                                     }
                                 }
 
-                                Text(scenTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    scenTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 if (scenSituation.isNotBlank()) {
-                                    Text(scenSituation, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        scenSituation,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                                 if (scenQuestion.isNotBlank() && scenQuestion != scenSituation) {
                                     Text(
@@ -1047,7 +1162,45 @@ fun PlaygroundTab(
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = indigoAccent,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "Offline • Instant (<5ms)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    )
+                                    Surface(
+                                        onClick = { showMoreInfoSheet = true },
+                                        shape = RoundedCornerShape(50),
+                                        color = indigoAccent.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.3f)),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Info,
+                                                contentDescription = "More Info",
+                                                tint = indigoAccent,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                "More Info",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = indigoAccent,
+                                            )
+                                        }
+                                    }
                                 }
 
                                 // Amber Retry Card (Attempt 1 wrong) — NEVER shows correct answer!
@@ -1112,16 +1265,8 @@ fun PlaygroundTab(
                                                 Surface(
                                                     onClick = {
                                                         if (optionEnabled) {
-                                                            gameBusy = true
                                                             gameError = ""
-                                                            onAnswerGame(optId, optLabel) { ok, res, err ->
-                                                                gameBusy = false
-                                                                if (ok) {
-                                                                    handleAnswerResult(optLabel, optId, res)
-                                                                } else {
-                                                                    gameError = err.ifBlank { "Could not submit answer" }
-                                                                }
-                                                            }
+                                                            submitLocalAnswer(optId, optLabel)
                                                         }
                                                     },
                                                     enabled = optionEnabled,
@@ -1249,17 +1394,9 @@ fun PlaygroundTab(
                                             onClick = {
                                                 val moveText = gameInputText.trim()
                                                 if (moveText.isNotBlank() && !gameBusy) {
-                                                    gameBusy = true
                                                     gameError = ""
-                                                    onAnswerGame("", moveText) { ok, res, err ->
-                                                        gameBusy = false
-                                                        if (ok) {
-                                                            gameInputText = ""
-                                                            handleAnswerResult(moveText, "", res)
-                                                        } else {
-                                                            gameError = err.ifBlank { "Could not submit move" }
-                                                        }
-                                                    }
+                                                    gameInputText = ""
+                                                    submitLocalAnswer("", moveText)
                                                 }
                                             },
                                             enabled = !gameBusy && gameInputText.isNotBlank(),
@@ -1971,6 +2108,111 @@ fun PlaygroundTab(
                     }
                 }
             } // end else (Simulator mode)
+        }
+    }
+
+    if (showMoreInfoSheet && activeQuizScenario != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showMoreInfoSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(activeQuizScenario.emoji, fontSize = 24.sp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            activeQuizScenario.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        StatusPill(activeQuizScenario.trapTag, indigoAccent)
+                    }
+                }
+                if (activeQuizScenario.situation.isNotBlank()) {
+                    Text(
+                        activeQuizScenario.situation,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = indigoAccent.copy(alpha = 0.09f),
+                    border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.24f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "Deeper Takeaway & Numbers",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = indigoAccent,
+                        )
+                        Text(
+                            activeQuizScenario.moreInfo.ifBlank { activeQuizScenario.correctExplanation },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                if (localRoundResolved && activeQuizScenario.correctExplanation.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.green.copy(alpha = 0.1f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "Rule of thumb: ${activeQuizScenario.correctExplanation}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.green,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { showMoreInfoSheet = false },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(0.8f),
+                    ) {
+                        Text("Close")
+                    }
+                    Button(
+                        onClick = {
+                            val prompt = "Explain this Indian investing scenario in simple terms (${activeQuizScenario.levelId} level): " +
+                                "${activeQuizScenario.title}. ${activeQuizScenario.situation} " +
+                                "Question: ${activeQuizScenario.question} " +
+                                "Key rule: ${activeQuizScenario.moreInfo.ifBlank { activeQuizScenario.correctExplanation }}"
+                            onCopyPrompt("AI Quiz Prompt", prompt)
+                            showMoreInfoSheet = false
+                            onOpenAiSetupTab()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1.4f),
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ask AI (On Demand)", maxLines = 1)
+                    }
+                }
+            }
         }
     }
 

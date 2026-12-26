@@ -241,6 +241,16 @@ object ArthaSutraApi {
     suspend fun runAgentNow(token: String) =
         request("/api/agent/run", method = "POST", token = token)
 
+    suspend fun runAgentAsync(token: String, force: Boolean = false): ApiResult {
+        val payload = JSONObject()
+            .put("async", true)
+            .put("force", force)
+        return request("/api/agent/run", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun getAgentJob(token: String, jobId: String): ApiResult =
+        request("/api/agent/job/${URLEncoder.encode(jobId.trim(), "UTF-8")}", method = "GET", token = token)
+
     suspend fun toggleAgents(token: String, payload: JSONObject) =
         request("/api/agent/toggle", method = "POST", jsonBody = payload, token = token)
 
@@ -447,6 +457,9 @@ object ArthaSutraApi {
 
     suspend fun resetGame(token: String): ApiResult =
         request("/api/game/reset", method = "POST", jsonBody = JSONObject(), token = token)
+
+    suspend fun syncGameProgress(token: String, payload: JSONObject): ApiResult =
+        request("/api/game/sync", method = "POST", jsonBody = payload, token = token)
 
     suspend fun request(
         path: String,
