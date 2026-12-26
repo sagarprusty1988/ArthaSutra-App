@@ -660,21 +660,33 @@ fun PlaygroundTab(
             }
 
             if (activeMode == "game") {
-                // Header strip: Indigo/Violet hero with minimizer ("Compact" / "Expand")
+                // Header tile: behaves like a Watchlist stock row (tap anywhere to expand/collapse)
                 item {
-                    if (headerCollapsed) {
-                        val compactQNum = (sessionRounds.size + if (sessionComplete) 0 else 1).coerceIn(1, sessionTotal)
-                        val activeChapter = chapters.getOrNull(activeChapterIdx)
-                        val activeEmoji = activeChapter?.emoji ?: "📘"
-                        val badgeStrip = earnedChapterBadges.take(3).joinToString(" ") { it.badgeEmoji }
-                        val extraBadgeCount = (earnedChapterBadges.size - 3).coerceAtLeast(0)
-                        Surface(
-                            onClick = { headerCollapsed = false },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                    val compactQNum = (sessionRounds.size + if (sessionComplete) 0 else 1).coerceIn(1, sessionTotal)
+                    val activeChapter = chapters.getOrNull(activeChapterIdx)
+                    val activeEmoji = activeChapter?.emoji ?: "📘"
+                    val badgeStrip = earnedChapterBadges.take(3).joinToString(" ") { it.badgeEmoji }
+                    val extraBadgeCount = (earnedChapterBadges.size - 3).coerceAtLeast(0)
+                    val containerColor = if (headerCollapsed) {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    } else {
+                        indigoAccent.copy(alpha = 0.11f)
+                    }
+                    val borderColor = if (headerCollapsed) {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    } else {
+                        indigoAccent.copy(alpha = 0.28f)
+                    }
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { headerCollapsed = !headerCollapsed },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = containerColor),
+                        border = BorderStroke(1.dp, borderColor),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -724,90 +736,56 @@ fun PlaygroundTab(
                                         maxLines = 1,
                                     )
                                     Icon(
-                                        Icons.Rounded.ExpandMore,
-                                        contentDescription = "Expand header",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        imageVector = if (headerCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                                        contentDescription = if (headerCollapsed) "Expand" else "Collapse",
+                                        tint = if (headerCollapsed) MaterialTheme.colorScheme.onSurfaceVariant else indigoAccent,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
-                        }
-                    } else {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(22.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = indigoAccent.copy(alpha = 0.11f),
-                            ),
-                            border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.28f)),
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+
+                            AnimatedVisibility(visible = !headerCollapsed) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
+                                    HorizontalDivider(color = indigoAccent.copy(alpha = 0.18f))
                                     Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f),
                                     ) {
-                                        IconBadge(Icons.Rounded.SportsEsports, indigoAccent)
-                                        Column {
-                                            Text("Arena Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                StatusPill("$levelName • $levelBadge", indigoAccent)
-                                                if (!aiShowWarning) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(50),
-                                                        color = colors.green.copy(alpha = 0.14f),
-                                                        border = BorderStroke(1.dp, colors.green.copy(alpha = 0.35f)),
-                                                    ) {
-                                                        Text(
-                                                            aiLabel.ifBlank { "AI Ready • Queue Ready" },
-                                                            color = colors.green,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            IconBadge(Icons.Rounded.SportsEsports, indigoAccent)
+                                            Column {
+                                                Text("Arena Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    StatusPill("$levelName • $levelBadge", indigoAccent)
+                                                    if (!aiShowWarning) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(50),
+                                                            color = colors.green.copy(alpha = 0.14f),
+                                                            border = BorderStroke(1.dp, colors.green.copy(alpha = 0.35f)),
+                                                        ) {
+                                                            Text(
+                                                                aiLabel.ifBlank { "AI Ready • Queue Ready" },
+                                                                color = colors.green,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(
-                                            onClick = { headerCollapsed = true },
-                                            shape = RoundedCornerShape(50),
-                                            color = indigoAccent.copy(alpha = 0.14f),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                            ) {
-                                                Text(
-                                                    "Compact",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = indigoAccent,
-                                                )
-                                                Icon(
-                                                    Icons.Rounded.ExpandLess,
-                                                    contentDescription = "Collapse header",
-                                                    tint = indigoAccent,
-                                                    modifier = Modifier.size(14.dp),
-                                                )
-                                            }
-                                        }
-                                        TextButton(
-                                            onClick = { triggerStartGame(newSession = true) },
-                                            enabled = !gameBusy,
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                                        ) {
-                                            Text("New", style = MaterialTheme.typography.labelMedium, color = indigoAccent, fontWeight = FontWeight.SemiBold)
                                         }
                                         IconButton(
                                             onClick = {
@@ -826,133 +804,133 @@ fun PlaygroundTab(
                                             Icon(Icons.Rounded.Refresh, contentDescription = "Reset Game", modifier = Modifier.size(18.dp))
                                         }
                                     }
-                                }
-                                // Compact Level Mastery Progress Bar + flexible Change Level chip
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                    border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.18f)),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    // Compact Level Mastery Progress Bar + flexible Change Level chip
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.18f)),
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
-                                            Text(
-                                                text = if (mastery.nextLevelName != null) {
-                                                    "${mastery.levelName} • ${mastery.masteredCount}/${mastery.targetForNext} → ${mastery.nextLevelName}"
-                                                } else {
-                                                    "${mastery.levelName} • ${mastery.masteredCount} mastered"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = indigoAccent,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Surface(
-                                                onClick = { showResetLevelConfirm = true },
-                                                shape = RoundedCornerShape(50),
-                                                color = colors.red.copy(alpha = 0.12f),
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
-                                                    "Reset Level",
+                                                    text = if (mastery.nextLevelName != null) {
+                                                        "${mastery.levelName} • ${mastery.masteredCount}/${mastery.targetForNext} → ${mastery.nextLevelName}"
+                                                    } else {
+                                                        "${mastery.levelName} • ${mastery.masteredCount} mastered"
+                                                    },
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = colors.red,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                )
-                                            }
-                                            Spacer(Modifier.width(6.dp))
-                                            Surface(
-                                                onClick = onOpenAiSetupTab,
-                                                shape = RoundedCornerShape(50),
-                                                color = indigoAccent.copy(alpha = 0.14f),
-                                            ) {
-                                                Text(
-                                                    "Change Level",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     color = indigoAccent,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Surface(
+                                                    onClick = { showResetLevelConfirm = true },
+                                                    shape = RoundedCornerShape(50),
+                                                    color = colors.red.copy(alpha = 0.12f),
+                                                ) {
+                                                    Text(
+                                                        "Reset Level",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = colors.red,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(6.dp))
+                                                Surface(
+                                                    onClick = onOpenAiSetupTab,
+                                                    shape = RoundedCornerShape(50),
+                                                    color = indigoAccent.copy(alpha = 0.14f),
+                                                ) {
+                                                    Text(
+                                                        "Change Level",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = indigoAccent,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    )
+                                                }
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { mastery.pct },
+                                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                                color = indigoAccent,
+                                                trackColor = indigoAccent.copy(alpha = 0.15f),
+                                            )
+                                        }
+                                    }
+                                    if (chapters.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            chapters.forEachIndexed { idx, ch ->
+                                                val isSelected = ch.topic.equals(selectedChapterTopic, true)
+                                                FilterChip(
+                                                    selected = isSelected,
+                                                    onClick = { overviewChapter = ch },
+                                                    label = {
+                                                        Text(
+                                                            text = buildString {
+                                                                if (ch.isComplete) append("✓ ")
+                                                                append("Ch ${idx + 1}: ${ch.topic}")
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = if (ch.isComplete) FontWeight.Bold else FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    },
+                                                    border = FilterChipDefaults.filterChipBorder(
+                                                        enabled = true,
+                                                        selected = isSelected,
+                                                        borderColor = if (ch.isComplete) colors.green.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                                                        selectedBorderColor = if (ch.isComplete) colors.green else indigoAccent,
+                                                    ),
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        containerColor = if (ch.isComplete) colors.green.copy(alpha = 0.14f) else Color.Transparent,
+                                                        labelColor = if (ch.isComplete) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        selectedContainerColor = if (ch.isComplete) colors.green.copy(alpha = 0.22f) else indigoAccent.copy(alpha = 0.18f),
+                                                        selectedLabelColor = if (ch.isComplete) colors.green else indigoAccent,
+                                                    ),
                                                 )
                                             }
                                         }
-                                        LinearProgressIndicator(
-                                            progress = { mastery.pct },
-                                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-                                            color = indigoAccent,
-                                            trackColor = indigoAccent.copy(alpha = 0.15f),
+                                    }
+                                    HorizontalDivider(color = indigoAccent.copy(alpha = 0.18f))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        MetricCell("Score", "$gameScore pts", valueColor = colors.green, modifier = Modifier.weight(1f))
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = colors.orange, modifier = Modifier.size(18.dp))
+                                            MetricCell("Streak", "$gameStreak", valueColor = colors.orange)
+                                        }
+                                        MetricCell(
+                                            "Quiz",
+                                            "${sessionRounds.size.coerceAtMost(sessionTotal)}/$sessionTotal",
+                                            valueColor = indigoAccent,
+                                            modifier = Modifier.weight(0.8f),
                                         )
                                     }
-                                }
-                                if (chapters.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        chapters.forEachIndexed { idx, ch ->
-                                            val isSelected = ch.topic.equals(selectedChapterTopic, true)
-                                            FilterChip(
-                                                selected = isSelected,
-                                                onClick = { overviewChapter = ch },
-                                                label = {
-                                                    Text(
-                                                        text = buildString {
-                                                            if (ch.isComplete) append("✓ ")
-                                                            append("Ch ${idx + 1}: ${ch.topic}")
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = if (ch.isComplete) FontWeight.Bold else FontWeight.Medium,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                },
-                                                border = FilterChipDefaults.filterChipBorder(
-                                                    enabled = true,
-                                                    selected = isSelected,
-                                                    borderColor = if (ch.isComplete) colors.green.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
-                                                    selectedBorderColor = if (ch.isComplete) colors.green else indigoAccent,
-                                                ),
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    containerColor = if (ch.isComplete) colors.green.copy(alpha = 0.14f) else Color.Transparent,
-                                                    labelColor = if (ch.isComplete) colors.green else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    selectedContainerColor = if (ch.isComplete) colors.green.copy(alpha = 0.22f) else indigoAccent.copy(alpha = 0.18f),
-                                                    selectedLabelColor = if (ch.isComplete) colors.green else indigoAccent,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                }
-                                HorizontalDivider(color = indigoAccent.copy(alpha = 0.18f))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    MetricCell("Score", "$gameScore pts", valueColor = colors.green, modifier = Modifier.weight(1f))
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = colors.orange, modifier = Modifier.size(18.dp))
-                                        MetricCell("Streak", "$gameStreak", valueColor = colors.orange)
-                                    }
-                                    MetricCell(
-                                        "Quiz",
-                                        "${sessionRounds.size.coerceAtMost(sessionTotal)}/$sessionTotal",
-                                        valueColor = indigoAccent,
-                                        modifier = Modifier.weight(0.8f),
-                                    )
                                 }
                             }
                         }

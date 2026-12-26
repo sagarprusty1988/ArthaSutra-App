@@ -2,6 +2,7 @@ package com.arthasutra.app.ui
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -66,6 +67,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,13 +86,21 @@ import androidx.compose.ui.unit.dp
 import com.arthasutra.app.data.ModelOption
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
+
+private const val CHAT_PREFS_NAME = "arthasutra_chat_history"
+private const val CHAT_PREFS_KEY = "messages_v1"
+private const val CHAT_MAX_SAVED_MESSAGES = 40
 
 data class ChatReplyResult(
     val ok: Boolean,
     val reply: String,
     val nextQuestions: List<String> = emptyList(),
+    val source: String = "",
+    val modelUsed: String = "",
 )
 
 private data class ChatMessage(
@@ -98,9 +108,79 @@ private data class ChatMessage(
     val isUser: Boolean,
     val text: String,
     val nextQuestions: List<String> = emptyList(),
+    val source: String = "",
+    val modelUsed: String = "",
     val isError: Boolean = false,
     val isAnimated: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis(),
 )
+
+private fun loadChatHistory(context: Context): List<ChatMessage> {
+    return runCatching {
+        val raw = context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(CHAT_PREFS_KEY, null) ?: return emptyList()
+        val arr = JSONArray(raw)
+        val out = mutableListOf<ChatMessage>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val text = obj.optString("text")
+            if (text.isBlank()) continue
+            val nextArr = obj.optJSONArray("nextQuestions")
+            val nextQs = if (nextArr != null) {
+                (0 until nextArr.length()).mapNotNull { j ->
+                    nextArr.optString(j).takeIf { it.isNotBlank() }
+                }
+            } else {
+                emptyList()
+            }
+            out.add(
+                ChatMessage(
+                    id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                    isUser = obj.optBoolean("isUser", false),
+                    text = text,
+                    nextQuestions = nextQs,
+                    source = obj.optString("source"),
+                    modelUsed = obj.optString("modelUsed"),
+                    isError = obj.optBoolean("isError", false),
+                    isAnimated = false,
+                    timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                ),
+            )
+        }
+        out.takeLast(CHAT_MAX_SAVED_MESSAGES)
+    }.getOrDefault(emptyList())
+}
+
+private fun saveChatHistory(context: Context, messages: List<ChatMessage>) {
+    runCatching {
+        val arr = JSONArray()
+        messages.takeLast(CHAT_MAX_SAVED_MESSAGES).forEach { msg ->
+            val obj = JSONObject()
+                .put("id", msg.id)
+                .put("isUser", msg.isUser)
+                .put("text", msg.text)
+                .put("nextQuestions", JSONArray(msg.nextQuestions))
+                .put("source", msg.source)
+                .put("modelUsed", msg.modelUsed)
+                .put("isError", msg.isError)
+                .put("timestamp", msg.timestamp)
+            arr.put(obj)
+        }
+        context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(CHAT_PREFS_KEY, arr.toString())
+            .apply()
+    }
+}
+
+private fun clearChatHistory(context: Context) {
+    runCatching {
+        context.getSharedPreferences(CHAT_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(CHAT_PREFS_KEY)
+            .apply()
+    }
+}
 
 private val FALLBACK_MODELS = listOf(
     ModelOption("gemini", "Gemini", "gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "fast", true, "Fast", "Free/Low", "~₹0"),
@@ -199,7 +279,12 @@ fun AiChatScreen(
     var selectedModelId by remember(activeModelId) { mutableStateOf(activeModelId) }
     var showModelMenu by remember { mutableStateOf(false) }
 
-    val messages = remember { mutableStateListOf<ChatMessage>() }
+    val messages = remember {
+        mutableStateListOf<ChatMessage>().apply {
+            addAll(loadChatHistory(context))
+        }
+    }
+    val completedAnimIds = remember { mutableStateMapOf<String, Boolean>() }
     var inputText by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
     var voiceStatus by remember { mutableStateOf("") }
@@ -306,6 +391,7 @@ fun AiChatScreen(
         inputText = ""
         voiceStatus = ""
         messages.add(ChatMessage(isUser = true, text = clean))
+        saveChatHistory(context, messages)
         isSending = true
         scope.launch {
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
@@ -328,10 +414,13 @@ fun AiChatScreen(
                 isUser = false,
                 text = safeReply,
                 nextQuestions = nextQs,
+                source = result.source,
+                modelUsed = result.modelUsed,
                 isError = !result.ok,
                 isAnimated = result.ok,
             )
             messages.add(aiMsg)
+            saveChatHistory(context, messages)
             isSending = false
             listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
             if (result.ok && autoSpeak) {
@@ -504,6 +593,8 @@ fun AiChatScreen(
                     IconButton(
                         onClick = {
                             stopSpeaking()
+                            clearChatHistory(context)
+                            completedAnimIds.clear()
                             messages.clear()
                         },
                         modifier = Modifier.size(36.dp),
@@ -703,10 +794,18 @@ fun AiChatScreen(
                 itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
                     GeminiStyleMessageRow(
                         message = msg,
+                        alreadyTyped = !msg.isAnimated || completedAnimIds[msg.id] == true,
                         showNextQuestions = !msg.isUser && idx == latestAiIndex && !isSending,
                         isSpeaking = speakingMessageId == msg.id,
                         ttsReady = ttsReady,
                         accent = accent,
+                        onTypewriterDone = {
+                            completedAnimIds[msg.id] = true
+                            val pos = messages.indexOfFirst { it.id == msg.id }
+                            if (pos >= 0 && messages[pos].isAnimated) {
+                                messages[pos] = messages[pos].copy(isAnimated = false)
+                            }
+                        },
                         onSpeakToggle = { speakMessage(msg) },
                         onCopy = { onCopyPrompt("Reply", msg.text) },
                         onPickNextQuestion = { q -> sendPrompt(q) },
@@ -813,10 +912,12 @@ fun AiChatScreen(
 @Composable
 private fun GeminiStyleMessageRow(
     message: ChatMessage,
+    alreadyTyped: Boolean,
     showNextQuestions: Boolean,
     isSpeaking: Boolean,
     ttsReady: Boolean,
     accent: androidx.compose.ui.graphics.Color,
+    onTypewriterDone: () -> Unit,
     onSpeakToggle: () -> Unit,
     onCopy: () -> Unit,
     onPickNextQuestion: (String) -> Unit,
@@ -844,7 +945,7 @@ private fun GeminiStyleMessageRow(
         }
     } else {
         // Left-aligned borderless minimal AI reply with Gemini-style typewriter streaming
-        val shouldAnimate = message.isAnimated && !message.isError
+        val shouldAnimate = message.isAnimated && !message.isError && !alreadyTyped
         var visibleChars by remember(message.id) {
             mutableStateOf(if (shouldAnimate) 0 else message.text.length)
         }
@@ -853,8 +954,13 @@ private fun GeminiStyleMessageRow(
         }
         var showCursor by remember(message.id) { mutableStateOf(shouldAnimate) }
 
-        LaunchedEffect(message.id, shouldAnimate) {
-            if (!shouldAnimate) return@LaunchedEffect
+        LaunchedEffect(message.id) {
+            if (!shouldAnimate) {
+                visibleChars = message.text.length
+                typingDone = true
+                showCursor = false
+                return@LaunchedEffect
+            }
             var cur = visibleChars
             val total = message.text.length
             while (cur < total && !typingDone) {
@@ -863,6 +969,7 @@ private fun GeminiStyleMessageRow(
                 visibleChars = cur
             }
             typingDone = true
+            onTypewriterDone()
         }
 
         LaunchedEffect(message.id, typingDone) {
@@ -895,6 +1002,7 @@ private fun GeminiStyleMessageRow(
                         visibleChars = message.text.length
                         typingDone = true
                         showCursor = false
+                        onTypewriterDone()
                     },
             ) {
                 Box(
@@ -948,6 +1056,31 @@ private fun GeminiStyleMessageRow(
                                 modifier = Modifier.size(15.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        val sourceLabel = when (message.source.lowercase()) {
+                            "mcp+ai" -> "✨ AI + Live Data"
+                            "mcp" -> "⚡ Live Data (No AI call)"
+                            else -> ""
+                        }
+                        if (!message.isError && sourceLabel.isNotBlank()) {
+                            Spacer(Modifier.width(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                ),
+                            ) {
+                                Text(
+                                    text = sourceLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                 }

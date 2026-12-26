@@ -273,8 +273,11 @@ object ArthaSutraApi {
         message: String,
         provider: String = "",
         modelId: String = "",
+        useAi: Boolean = true,
     ): ApiResult {
-        val payload = JSONObject().put("message", message.trim())
+        val payload = JSONObject()
+            .put("message", message.trim())
+            .put("useAi", useAi)
         if (provider.isNotBlank()) payload.put("provider", provider.trim().lowercase())
         if (modelId.isNotBlank()) payload.put("modelId", modelId.trim())
         return request("/api/chat", method = "POST", jsonBody = payload, token = token)

@@ -1656,7 +1656,15 @@ private fun ArthaSutraRoot(
                                         } else {
                                             emptyList()
                                         }
-                                        ChatReplyResult(ok = true, reply = cleanReply, nextQuestions = nextQuestions)
+                                        val source = r.json.optString("source").trim().lowercase()
+                                        val modelUsed = r.json.optString("modelUsed").trim()
+                                        ChatReplyResult(
+                                            ok = true,
+                                            reply = cleanReply,
+                                            nextQuestions = nextQuestions,
+                                            source = source,
+                                            modelUsed = modelUsed,
+                                        )
                                     } else {
                                         ChatReplyResult(
                                             ok = false,
