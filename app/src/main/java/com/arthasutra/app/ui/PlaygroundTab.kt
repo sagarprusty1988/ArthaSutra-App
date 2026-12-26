@@ -1336,6 +1336,7 @@ fun PlaygroundTab(
                     val fullSituationLen = scenSituation.length
                     val fullQuestionLen = scenQuestion.length
                     val totalTypeLen = fullSituationLen + fullQuestionLen
+                    item(key = "active_scenario_${scenarioKey}_$replayAnimTick") {
                     var visibleChars by remember(scenarioKey, replayAnimTick) { mutableStateOf(0) }
                     var typewriterDone by remember(scenarioKey, replayAnimTick) { mutableStateOf(false) }
                     var revealedOptionCount by remember(scenarioKey, replayAnimTick) { mutableStateOf(0) }
@@ -1408,7 +1409,6 @@ fun PlaygroundTab(
                         label = "reaction_emoji_scale",
                     )
 
-                    item {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
