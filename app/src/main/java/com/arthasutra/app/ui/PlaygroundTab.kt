@@ -1,6 +1,7 @@
 package com.arthasutra.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,10 +27,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -47,7 +51,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,20 +79,60 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
+private data class GameRecommendation(
+    val symbol: String,
+    val name: String,
+    val exchange: String,
+    val assetType: String,
+    val mode: String,
+    val suggestedAmount: Double,
+    val suggestedQty: Double,
+    val reason: String,
+)
+
+private data class GameConsequence(
+    val userMove: String,
+    val verdict: String,
+    val scoreDelta: Int,
+    val reply: String,
+    val followUpQuestion: String,
+    val recommendation: GameRecommendation?,
+)
+
+private fun parseGameRecommendation(obj: JSONObject?): GameRecommendation? {
+    if (obj == null) return null
+    val sym = obj.optString("symbol").trim().uppercase()
+    if (sym.isBlank() || sym == "NULL") return null
+    return GameRecommendation(
+        symbol = sym,
+        name = obj.optString("name", sym).ifBlank { sym },
+        exchange = obj.optString("exchange", "NSE").ifBlank { "NSE" },
+        assetType = obj.optString("assetType", "EQ").ifBlank { "EQ" }.uppercase(),
+        mode = obj.optString("mode", "delivery").ifBlank { "delivery" }.lowercase(),
+        suggestedAmount = obj.optDouble("suggestedAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+        suggestedQty = obj.optDouble("suggestedQty", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+        reason = obj.optString("reason").trim(),
+    )
+}
+
 /**
  * Full-screen swipeable Playground tab (no popup!).
- * Simple tabular layout with instant + (buy) and - (sell) buttons,
- * user-editable virtual capital, Stock/ETF/MF search, categories,
- * background Live Agent Recommendations, expandable live graphs,
- * and 1-tap Ask AI (Gemini / Claude / ChatGPT) integration.
+ * Features a crisp Game | Simulator segmented toggle:
+ * - Game: Finance Literacy Chatbot Arena Game with realistic scenarios, verdicts, & Simulator handoff.
+ * - Simulator: Simple tabular dummy-₹ paper trading with instant + (buy) and - (sell) buttons.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlaygroundTab(
     simulationJson: JSONObject,
     agentSuggestions: List<ResearchSuggestion> = emptyList(),
+    gameStateJson: JSONObject = JSONObject(),
+    investorLevelJson: JSONObject = JSONObject(),
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
+    onStartGame: (topic: String, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, cb -> cb(false, JSONObject(), "Unavailable") },
+    onAnswerGame: (optionId: String, message: String, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, _, cb -> cb(false, JSONObject(), "Unavailable") },
+    onResetGame: (onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { cb -> cb(false, JSONObject(), "Unavailable") },
     onSearchInstruments: suspend (query: String, type: String) -> List<JSONObject> = { _, _ -> emptyList() },
     onSetCapital: (startingCash: Double, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
     onTrade: (SimOrderRequest, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit,
@@ -93,11 +141,13 @@ fun PlaygroundTab(
     onOpenUrl: (String) -> Unit = {},
 ) {
     val colors = semanticColors()
+    var activeMode by remember { mutableStateOf("game") } // "game" | "simulator"
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchDoneFor by remember { mutableStateOf("") }
     var newOrderMode by remember { mutableStateOf("delivery") } // intraday | delivery | lumpsum
+    var prefillHint by remember { mutableStateOf<GameRecommendation?>(null) }
     var categoryFilter by remember { mutableStateOf("all") } // all | eq | mf | etf | intraday | delivery
     var showAskAi by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
@@ -105,6 +155,24 @@ fun PlaygroundTab(
     var statusIsError by remember { mutableStateOf(false) }
     var expandedKey by remember { mutableStateOf<String?>(null) }
     var showEditCapital by remember { mutableStateOf(false) }
+
+    // Arena Game local state (hydrated from gameStateJson & updated on each turn)
+    var localGameScenario by remember { mutableStateOf<JSONObject?>(null) }
+    var localGameTurns by remember { mutableStateOf<List<GameConsequence>>(emptyList()) }
+    var gameInputText by remember { mutableStateOf("") }
+    var gameBusy by remember { mutableStateOf(false) }
+    var gameError by remember { mutableStateOf("") }
+    var selectedTopic by remember { mutableStateOf("") }
+
+    val stateObj = gameStateJson.optJSONObject("state") ?: gameStateJson
+    val gameScore = stateObj.optInt("score", 0)
+    val gameStreak = stateObj.optInt("streak", 0)
+    val currentScenario = localGameScenario
+        ?: stateObj.optJSONObject("currentScenario")
+        ?: stateObj.optJSONObject("scenario")
+    val levelObj = gameStateJson.optJSONObject("level")?.takeIf { it.length() > 0 } ?: investorLevelJson
+    val levelName = levelObj.optString("name").ifBlank { "Rookie" }
+    val levelBadge = levelObj.optString("badge").ifBlank { "Hungriest" }
 
     val startingCash = simulationJson.optDouble("startingCash", 1_000_000.0)
     val cash = simulationJson.optDouble("cash", startingCash)
@@ -165,6 +233,462 @@ fun PlaygroundTab(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
         ) {
+            // 0. Crisp Game | Simulator Segmented Toggle
+            item {
+                val modes = listOf("game" to "Game", "simulator" to "Simulator")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { idx, (key, label) ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                            onClick = { activeMode = key },
+                            selected = activeMode == key,
+                            label = { Text(label, maxLines = 1, fontWeight = FontWeight.SemiBold) },
+                        )
+                    }
+                }
+            }
+
+            if (activeMode == "game") {
+                // Header strip: Score, Streak, Level badge, Reset / New Round
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        ),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    IconBadge(Icons.Rounded.SportsEsports, colors.purple)
+                                    Column {
+                                        Text("Arena Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        StatusPill("$levelName • $levelBadge", colors.blue)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = {
+                                            gameBusy = true
+                                            gameError = ""
+                                            onStartGame(selectedTopic) { ok, res, err ->
+                                                gameBusy = false
+                                                if (ok) {
+                                                    localGameScenario = res.optJSONObject("scenario")
+                                                } else {
+                                                    gameError = err.ifBlank { "Could not start round" }
+                                                }
+                                            }
+                                        },
+                                        enabled = !gameBusy,
+                                    ) {
+                                        Text("New Round", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            gameBusy = true
+                                            gameError = ""
+                                            onResetGame { ok, _, err ->
+                                                gameBusy = false
+                                                if (ok) {
+                                                    localGameScenario = null
+                                                    localGameTurns = emptyList()
+                                                    gameInputText = ""
+                                                } else {
+                                                    gameError = err.ifBlank { "Could not reset game" }
+                                                }
+                                            }
+                                        },
+                                        enabled = !gameBusy,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = "Reset Game", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                MetricCell("Score", "$gameScore pts", valueColor = colors.green, modifier = Modifier.weight(1f))
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = colors.orange, modifier = Modifier.size(18.dp))
+                                    MetricCell("Streak", "$gameStreak", valueColor = colors.orange)
+                                }
+                                MetricCell("Rounds", "${localGameTurns.size}", modifier = Modifier.weight(0.8f))
+                            }
+                        }
+                    }
+                }
+
+                if (gameError.isNotBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.red.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(gameError, style = MaterialTheme.typography.bodySmall, color = colors.red, modifier = Modifier.padding(10.dp))
+                        }
+                    }
+                }
+
+                // Topic chips + Start Round when no active scenario yet
+                if (currentScenario == null) {
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Real Money Scenarios, Zero Gyaan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Pick a topic or jump straight in. Every choice gets an instant consequence card and a real paper-trade idea you can try in the Simulator.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        "" to "Surprise Me",
+                                        "dip_buying" to "Market Crash",
+                                        "sip_vs_lumpsum" to "SIP vs Lumpsum",
+                                        "diversification" to "Diversification",
+                                        "tax_saving" to "Tax Saving",
+                                        "risk_management" to "Risk Control",
+                                    ).forEach { (topicKey, topicLbl) ->
+                                        FilterChip(
+                                            selected = selectedTopic == topicKey,
+                                            onClick = { selectedTopic = topicKey },
+                                            label = { Text(topicLbl, style = MaterialTheme.typography.labelSmall) },
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        gameBusy = true
+                                        gameError = ""
+                                        onStartGame(selectedTopic) { ok, res, err ->
+                                            gameBusy = false
+                                            if (ok) {
+                                                localGameScenario = res.optJSONObject("scenario")
+                                            } else {
+                                                gameError = err.ifBlank { "Could not start round" }
+                                            }
+                                        }
+                                    },
+                                    enabled = !gameBusy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                ) {
+                                    if (gameBusy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Setting up scenario…")
+                                    } else {
+                                        Text("Start Round", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Active Scenario Card + Choice Chips + Free-text Input
+                    val scenTitle = currentScenario.optString("title").ifBlank { "Your Next Move" }
+                    val scenPrompt = currentScenario.optString("prompt")
+                        .ifBlank { currentScenario.optString("situation") }
+                        .ifBlank { currentScenario.optString("question") }
+                        .ifBlank { currentScenario.optString("description") }
+                    val scenTag = currentScenario.optString("topic").replace("_", " ").ifBlank { "Scenario" }
+                    val optionsArr = currentScenario.optJSONArray("options") ?: currentScenario.optJSONArray("choices") ?: JSONArray()
+                    val optionsList = (0 until optionsArr.length()).mapNotNull { optionsArr.optJSONObject(it) }
+
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                            ),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    StatusPill(scenTag.replaceFirstChar { it.uppercase() }, MaterialTheme.colorScheme.primary)
+                                    if (gameBusy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    }
+                                }
+                                Text(scenTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                if (scenPrompt.isNotBlank()) {
+                                    Text(scenPrompt, style = MaterialTheme.typography.bodyMedium)
+                                }
+
+                                if (optionsList.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        optionsList.forEach { opt ->
+                                            val optId = opt.optString("id").ifBlank { opt.optString("optionId") }
+                                            val optLabel = opt.optString("label")
+                                                .ifBlank { opt.optString("text") }
+                                                .ifBlank { opt.optString("title") }
+                                            if (optLabel.isNotBlank()) {
+                                                Surface(
+                                                    onClick = {
+                                                        if (!gameBusy) {
+                                                            gameBusy = true
+                                                            gameError = ""
+                                                            onAnswerGame(optId, optLabel) { ok, res, err ->
+                                                                gameBusy = false
+                                                                if (ok) {
+                                                                    val consequence = GameConsequence(
+                                                                        userMove = optLabel,
+                                                                        verdict = res.optString("verdict").ifBlank { "LOGGED" },
+                                                                        scoreDelta = res.optInt("scoreDelta", 0),
+                                                                        reply = res.optString("reply"),
+                                                                        followUpQuestion = res.optString("followUpQuestion"),
+                                                                        recommendation = parseGameRecommendation(res.optJSONObject("recommendation")),
+                                                                    )
+                                                                    localGameTurns = listOf(consequence) + localGameTurns
+                                                                    val nextScen = res.optJSONObject("scenario")
+                                                                    if (nextScen != null) localGameScenario = nextScen
+                                                                } else {
+                                                                    gameError = err.ifBlank { "Could not submit answer" }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    enabled = !gameBusy,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Text(
+                                                        optLabel,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Free-text input: "Your move & why?"
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = gameInputText,
+                                        onValueChange = { gameInputText = it },
+                                        placeholder = { Text("Your move & why?", maxLines = 1) },
+                                        singleLine = true,
+                                        enabled = !gameBusy,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val moveText = gameInputText.trim()
+                                            if (moveText.isNotBlank() && !gameBusy) {
+                                                gameBusy = true
+                                                gameError = ""
+                                                onAnswerGame("", moveText) { ok, res, err ->
+                                                    gameBusy = false
+                                                    if (ok) {
+                                                        gameInputText = ""
+                                                        val consequence = GameConsequence(
+                                                            userMove = moveText,
+                                                            verdict = res.optString("verdict").ifBlank { "LOGGED" },
+                                                            scoreDelta = res.optInt("scoreDelta", 0),
+                                                            reply = res.optString("reply"),
+                                                            followUpQuestion = res.optString("followUpQuestion"),
+                                                            recommendation = parseGameRecommendation(res.optJSONObject("recommendation")),
+                                                        )
+                                                        localGameTurns = listOf(consequence) + localGameTurns
+                                                        val nextScen = res.optJSONObject("scenario")
+                                                        if (nextScen != null) localGameScenario = nextScen
+                                                    } else {
+                                                        gameError = err.ifBlank { "Could not submit move" }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = !gameBusy && gameInputText.isNotBlank(),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send move", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Consequence Feed (newest first)
+                items(localGameTurns.size) { idx ->
+                    val turn = localGameTurns[idx]
+                    val verdictColor = when (turn.verdict.lowercase()) {
+                        "smart", "great", "solid", "win", "correct", "disciplined" -> colors.green
+                        "risky", "bad", "poor", "mistake", "trap" -> colors.red
+                        else -> colors.amber
+                    }
+                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            ) {
+                                Text(
+                                    "You: ${turn.userMove}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                StatusPill(turn.verdict.uppercase(), verdictColor)
+                                val deltaText = if (turn.scoreDelta >= 0) "+${turn.scoreDelta} pts" else "${turn.scoreDelta} pts"
+                                Text(
+                                    deltaText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (turn.scoreDelta >= 0) colors.green else colors.red,
+                                )
+                            }
+                            if (turn.reply.isNotBlank()) {
+                                Text(turn.reply, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            if (turn.followUpQuestion.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.blue.copy(alpha = 0.1f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        turn.followUpQuestion,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
+                            turn.recommendation?.let { rec ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = colors.purple.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, colors.purple.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                "${rec.name} (${rec.symbol})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            StatusPill(rec.assetType, colors.purple)
+                                        }
+                                        if (rec.reason.isNotBlank()) {
+                                            Text(rec.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        val amountText = when {
+                                            rec.suggestedAmount > 0.0 -> "Suggested: ${formatInr(rec.suggestedAmount, 0)} (${rec.mode})"
+                                            rec.suggestedQty > 0.0 -> "Suggested: ${rec.suggestedQty.toInt().coerceAtLeast(1)} qty (${rec.mode})"
+                                            else -> "Mode: ${rec.mode}"
+                                        }
+                                        Text(amountText, style = MaterialTheme.typography.labelSmall, color = colors.purple, fontWeight = FontWeight.SemiBold)
+                                        Button(
+                                            onClick = {
+                                                prefillHint = rec
+                                                searchQuery = rec.symbol
+                                                newOrderMode = when (rec.mode) {
+                                                    "intraday", "lumpsum", "delivery" -> rec.mode
+                                                    else -> "delivery"
+                                                }
+                                                activeMode = "simulator"
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("Try ${rec.symbol} in Simulator", fontWeight = FontWeight.SemiBold)
+                                            Spacer(Modifier.width(6.dp))
+                                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+            // Optional Simulator prefill banner from Arena Game
+            prefillHint?.let { rec ->
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.purple.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, colors.purple.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Game Pick: ${rec.symbol} (${rec.mode})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.purple,
+                                )
+                                Text(
+                                    buildString {
+                                        if (rec.suggestedAmount > 0.0) append("Suggested ${formatInr(rec.suggestedAmount, 0)}")
+                                        else if (rec.suggestedQty > 0.0) append("Suggested ${rec.suggestedQty.toInt().coerceAtLeast(1)} qty")
+                                        else append("Pre-filled in search below")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { prefillHint = null }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss hint", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Clean Summary Strip with Editable Capital
             item {
                 Card(
@@ -617,6 +1141,7 @@ fun PlaygroundTab(
                     }
                 }
             }
+            } // end else (Simulator mode)
         }
     }
 

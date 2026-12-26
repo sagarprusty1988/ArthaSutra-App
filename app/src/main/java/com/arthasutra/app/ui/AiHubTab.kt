@@ -1,5 +1,6 @@
 package com.arthasutra.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,16 +22,20 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -46,9 +52,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arthasutra.app.data.AgentHubState
 import com.arthasutra.app.data.AiApp
 import com.arthasutra.app.data.ArthaSutraApi
 import org.json.JSONObject
+
+private data class InvestorLevelOption(
+    val id: String,
+    val rank: Int,
+    val name: String,
+    val badge: String,
+    val tagline: String,
+)
+
+private val DEFAULT_INVESTOR_LEVELS = listOf(
+    InvestorLevelOption("rookie", 1, "Rookie", "Hungriest", "Simple steps, zero jargon"),
+    InvestorLevelOption("intermediate", 2, "Strategist", "Builder", "Balanced SIP & risk sense"),
+    InvestorLevelOption("expert", 3, "Tactician", "Sharp", "Tactical sizing & valuation"),
+    InvestorLevelOption("super_expert", 4, "Grandmaster", "Apex", "Macro, factor & edge plays"),
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,10 +81,20 @@ fun AiHubTab(
     unreadCount: Int,
     recentAlerts: List<JSONObject>,
     recentNotes: List<JSONObject>,
+    hubState: AgentHubState = AgentHubState(),
+    investorLevel: JSONObject = JSONObject(),
+    investorLevels: List<JSONObject> = emptyList(),
     isRefreshing: Boolean = false,
+    isRunningAgent: Boolean = false,
     refreshingSource: String = "",
     onRefresh: () -> Unit,
     onRefreshSource: (sourceId: String) -> Unit = { onRefresh() },
+    onSelectInvestorLevel: (levelId: String, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
+    onSaveAgentConfig: (JSONObject, onDone: (ok: Boolean, message: String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
+    onRecheckAgentKey: (onDone: (ok: Boolean, message: String) -> Unit) -> Unit = { cb -> cb(false, "Unavailable") },
+    onDeleteAgentKey: () -> Unit = {},
+    onRunAgentNow: () -> Unit = {},
+    onApproveExtraRuns: (extraRuns: Int) -> Unit = {},
     onCopyText: (label: String, text: String) -> Unit,
     onOpenInAppTab: (String) -> Unit,
     onOpenExternal: (String) -> Unit,
@@ -73,6 +105,31 @@ fun AiHubTab(
 ) {
     val colors = semanticColors()
     var activeSetupApp by remember { mutableStateOf<AiApp?>(null) }
+    var showAgentSetup by remember { mutableStateOf(false) }
+    var isUpdatingLevel by remember { mutableStateOf(false) }
+    var isRecheckingKey by remember { mutableStateOf(false) }
+    var agentFeedback by remember { mutableStateOf("") }
+    var agentFeedbackIsError by remember { mutableStateOf(false) }
+
+    val levelOptions = remember(investorLevels) {
+        if (investorLevels.isNotEmpty()) {
+            investorLevels.mapNotNull { obj ->
+                val id = obj.optString("id").trim()
+                val name = obj.optString("name").trim()
+                if (id.isBlank() || name.isBlank()) null
+                else InvestorLevelOption(
+                    id = id,
+                    rank = obj.optInt("rank", 1),
+                    name = name,
+                    badge = obj.optString("badge").ifBlank { "Tier" },
+                    tagline = obj.optString("tagline").ifBlank { obj.optString("description") },
+                )
+            }.ifEmpty { DEFAULT_INVESTOR_LEVELS }
+        } else {
+            DEFAULT_INVESTOR_LEVELS
+        }
+    }
+    val activeLevelId = investorLevel.optString("id").ifBlank { "rookie" }.lowercase()
 
     val totalHits = aiStatusJson.optInt("totalHits", 0)
     val sourcesArr = aiStatusJson.optJSONArray("sources")
@@ -101,7 +158,296 @@ fun AiHubTab(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
         ) {
-            // Hero Status Banner
+            // 1. Investor Level Selector (4-tier 2x2 grid)
+            item {
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Investor Level",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "Tailors AI explanations, Arena game scenarios & suggestions",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (isUpdatingLevel) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            }
+                        }
+
+                        levelOptions.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                pair.forEach { tier ->
+                                    val isSelected = activeLevelId == tier.id.lowercase()
+                                    val tierColor = when (tier.id.lowercase()) {
+                                        "super_expert" -> colors.purple
+                                        "expert" -> colors.orange
+                                        "intermediate" -> colors.blue
+                                        else -> colors.green
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            if (!isUpdatingLevel && !isSelected) {
+                                                isUpdatingLevel = true
+                                                onSelectInvestorLevel(tier.id) { _, _ ->
+                                                    isUpdatingLevel = false
+                                                }
+                                            }
+                                        },
+                                        enabled = !isUpdatingLevel,
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isSelected) tierColor.copy(alpha = 0.14f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        border = BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) tierColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        ),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    tier.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                StatusPill(tier.badge, tierColor)
+                                            }
+                                            Text(
+                                                tier.tagline,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Live Agents & API Setup Card (consolidated right above MCP connectors)
+            item {
+                val dailyLimit = hubState.usage.effectiveDailyLimit.coerceAtLeast(1)
+                val runsUsed = hubState.usage.runsToday.coerceAtLeast(0)
+                val usageFraction = (runsUsed.toFloat() / dailyLimit.toFloat()).coerceIn(0f, 1f)
+                val providerLabel = when (hubState.provider.lowercase()) {
+                    "openai" -> "OpenAI"
+                    "anthropic" -> "Claude"
+                    else -> "Gemini"
+                }
+                val keyStatusLabel = when {
+                    hubState.usage.approvalRequired -> "Quota Reached"
+                    hubState.hasKey && hubState.lastStatus in listOf("verified", "ok") -> "Verified"
+                    hubState.hasKey -> "Key Saved"
+                    else -> "Setup Needed"
+                }
+                val keyStatusColor = when {
+                    hubState.usage.approvalRequired -> colors.amber
+                    hubState.hasKey && hubState.lastStatus in listOf("verified", "ok") -> colors.green
+                    hubState.hasKey -> colors.blue
+                    else -> colors.orange
+                }
+
+                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                IconBadge(Icons.Rounded.Key, keyStatusColor)
+                                Column {
+                                    Text(
+                                        "Live Agents & API Setup",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        if (hubState.hasKey) {
+                                            "$providerLabel • ${hubState.modelId.ifBlank { "default" }}"
+                                        } else {
+                                            "Connect your Gemini, OpenAI or Claude API key"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            StatusPill(keyStatusLabel, keyStatusColor)
+                        }
+
+                        // Quota / Usage Bar
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    "Daily Quota: $runsUsed / $dailyLimit runs",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    hubState.usage.quotaStatusLabel.ifBlank { "${hubState.usage.remainingToday} left today" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (hubState.usage.approvalRequired) colors.amber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { usageFraction },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = if (hubState.usage.approvalRequired) colors.amber else keyStatusColor,
+                            )
+                        }
+
+                        if (hubState.lastErrorFriendly.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.red.copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    hubState.lastErrorFriendly,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.red,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+
+                        if (agentFeedback.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = (if (agentFeedbackIsError) colors.red else colors.green).copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    agentFeedback,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (agentFeedbackIsError) colors.red else colors.green,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+
+                        // Action Buttons
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { showAgentSetup = true },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1.25f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    if (hubState.hasKey) "Configure / Update Key" else "Configure Key",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            if (hubState.hasKey) {
+                                OutlinedButton(
+                                    onClick = {
+                                        isRecheckingKey = true
+                                        agentFeedback = ""
+                                        onRecheckAgentKey { ok, msg ->
+                                            isRecheckingKey = false
+                                            agentFeedbackIsError = !ok
+                                            agentFeedback = msg
+                                        }
+                                    },
+                                    enabled = !isRecheckingKey,
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                ) {
+                                    if (isRecheckingKey) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Recheck", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (hubState.hasKey || hubState.usage.approvalRequired) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (hubState.hasKey) {
+                                    FilledTonalButton(
+                                        onClick = onRunAgentNow,
+                                        enabled = !isRunningAgent && hubState.activeAgentCount > 0,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        if (isRunningAgent) {
+                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Running…", style = MaterialTheme.typography.labelMedium)
+                                        } else {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Run Now", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                                if (hubState.usage.approvalRequired) {
+                                    Button(
+                                        onClick = { onApproveExtraRuns(3) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Approve +3 Runs", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Connect External AI (MCP) Hero Status Banner
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -124,7 +470,7 @@ fun AiHubTab(
                                 IconBadge(Icons.Rounded.AutoAwesome, MaterialTheme.colorScheme.primary)
                                 Column {
                                     Text(
-                                        "Your AI Market Brain",
+                                        "Connect External AI (MCP)",
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -470,6 +816,17 @@ fun AiHubTab(
             onOpenExternalUrl = onOpenExternal,
             onOpenNativeApp = onOpenNativeApp,
             onRotateLink = onRotateConnectorLink,
+        )
+    }
+
+    if (showAgentSetup) {
+        AgentSetupSheet(
+            hubState = hubState,
+            onDismiss = { showAgentSetup = false },
+            onSave = onSaveAgentConfig,
+            onRecheck = onRecheckAgentKey,
+            onDeleteKey = { onDeleteAgentKey(); showAgentSetup = false },
+            onOpenUrl = onOpenExternal,
         )
     }
 }

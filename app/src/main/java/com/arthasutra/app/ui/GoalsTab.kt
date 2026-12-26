@@ -157,6 +157,7 @@ fun GoalsTab(
     onNotifyAllResearch: () -> Unit,
     onNotifySingleResearch: (sugId: String) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenAiSetupTab: () -> Unit = {},
 ) {
     val colors = semanticColors()
     var activeSection by remember { mutableStateOf("goals") } // goals | ideas | team
@@ -210,100 +211,56 @@ fun GoalsTab(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
         ) {
-            // 1. Clean Slim Status Strip (no heavy clutter!)
+            // 1. Clean 1-line Live Agent Status Pill (tap to open consolidated AI tab)
             item {
-                Card(
+                val pillColor = when {
+                    isRunningAgent -> MaterialTheme.colorScheme.primary
+                    hubState.usage.approvalRequired -> colors.amber
+                    hubState.anyAgentWorking -> colors.green
+                    hubState.hasKey -> colors.amber
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                val pillText = when {
+                    isRunningAgent -> "Live Agents: Researching now… • Tap to open AI"
+                    hubState.usage.approvalRequired -> "Live Agents: Quota reached • Tap to approve in AI"
+                    hubState.anyAgentWorking -> "Live Agents: Active • Tap to configure"
+                    hubState.hasKey -> "Live Agents: Paused • Tap to configure"
+                    else -> "Set up AI in the AI tab →"
+                }
+                Surface(
+                    onClick = onOpenAiSetupTab,
+                    shape = RoundedCornerShape(50),
+                    color = pillColor.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, pillColor.copy(alpha = 0.28f)),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (hubState.anyAgentWorking) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        },
-                    ),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .alpha(if (hubState.anyAgentWorking || isRunningAgent) pulseAlpha else 1f)
+                                .background(pillColor),
+                        )
+                        Text(
+                            text = pillText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .alpha(if (hubState.anyAgentWorking || isRunningAgent) pulseAlpha else 1f)
-                                    .background(
-                                        when {
-                                            isRunningAgent -> MaterialTheme.colorScheme.primary
-                                            hubState.anyAgentWorking -> colors.green
-                                            hubState.hasKey -> colors.amber
-                                            else -> MaterialTheme.colorScheme.outline
-                                        },
-                                    ),
-                            )
-                            Column {
-                                Text(
-                                    text = when {
-                                        isRunningAgent -> "Researching now..."
-                                        hubState.anyAgentWorking -> "${hubState.activeAgentCount} Live Agents Working"
-                                        hubState.hasKey -> "Agents Paused"
-                                        else -> "Set up Live Agents"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = if (hubState.hasKey) {
-                                        val verifiedTxt = if (hubState.lastStatus in listOf("verified", "ok")) "Verified • " else ""
-                                        "$verifiedTxt${hubState.provider.replaceFirstChar { it.uppercase() }} • ${hubState.runsToday}/${hubState.maxRunsPerDay} runs"
-                                    } else {
-                                        "Private • Free-tier key link inside"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        if (hubState.hasKey) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = onRunAgentNow,
-                                    enabled = !isRunningAgent && hubState.activeAgentCount > 0,
-                                    modifier = Modifier.size(36.dp),
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Run agents now", tint = MaterialTheme.colorScheme.primary)
-                                }
-                                IconButton(
-                                    onClick = { onToggleAllAgents(!hubState.enabled) },
-                                    modifier = Modifier.size(36.dp),
-                                ) {
-                                    Icon(
-                                        if (hubState.enabled) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (hubState.enabled) "Pause all agents" else "Resume all agents",
-                                    )
-                                }
-                                IconButton(onClick = { showAgentSetup = true }, modifier = Modifier.size(36.dp)) {
-                                    Icon(Icons.Rounded.Tune, contentDescription = "Agent settings")
-                                }
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = { showAgentSetup = true },
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Set Up")
-                            }
-                        }
+                        )
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = "Open AI Setup",
+                            tint = pillColor,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
@@ -1053,7 +1010,7 @@ private fun AddGoalDialog(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun AgentSetupSheet(
+internal fun AgentSetupSheet(
     hubState: AgentHubState,
     onDismiss: () -> Unit,
     onSave: (JSONObject, onDone: (ok: Boolean, message: String) -> Unit) -> Unit,

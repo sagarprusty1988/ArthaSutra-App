@@ -296,6 +296,9 @@ private fun ArthaSutraRoot(
     var thesisNotes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var movers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var agentHubState by remember { mutableStateOf(AgentHubState()) }
+    var investorLevelJson by remember { mutableStateOf(JSONObject()) }
+    var investorLevelsList by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var gameStateJson by remember { mutableStateOf(JSONObject()) }
     var simulationJson by remember { mutableStateOf(JSONObject()) }
     var showSimulation by remember { mutableStateOf(false) }
     var isRunningAgent by remember { mutableStateOf(false) }
@@ -326,6 +329,9 @@ private fun ArthaSutraRoot(
         dataCache.getArray(keyUid, "notes")?.let { thesisNotes = toList(it) }
         dataCache.getArray(keyUid, "movers")?.let { movers = toList(it) }
         dataCache.getObject(keyUid, "simulation")?.let { simulationJson = it }
+        dataCache.getObject(keyUid, "investorLevel")?.let { investorLevelJson = it }
+        dataCache.getArray(keyUid, "investorLevels")?.let { investorLevelsList = toList(it) }
+        dataCache.getObject(keyUid, "gameState")?.let { gameStateJson = it }
         val cfgObj = dataCache.getObject(keyUid, "agentCfg")
         if (cfgObj != null) {
             agentHubState = AgentParsers.parseHubState(
@@ -456,6 +462,8 @@ private fun ArthaSutraRoot(
                 val dGoals = async { ArthaSutraApi.getGoals(tok) }
                 val dSugs = async { ArthaSutraApi.getSuggestions(tok) }
                 val dCfg = async { ArthaSutraApi.getAgentConfig(tok) }
+                val dLevel = async { ArthaSutraApi.getInvestorLevel(tok) }
+                val dGame = async { ArthaSutraApi.getGameState(tok) }
 
                 dConsent.await()
                 dLink.await()
@@ -526,6 +534,30 @@ private fun ArthaSutraRoot(
                 val goalsRes = dGoals.await()
                 val sugsRes = dSugs.await()
                 val cfgRes = dCfg.await()
+                val levelRes = dLevel.await()
+                val gameRes = dGame.await()
+                if (levelRes.ok) {
+                    levelRes.json.optJSONObject("level")?.let {
+                        investorLevelJson = it
+                        dataCache.putObject(keyUid, "investorLevel", it)
+                    }
+                    levelRes.json.optJSONArray("levels")?.let {
+                        investorLevelsList = toList(it)
+                        dataCache.putArray(keyUid, "investorLevels", it)
+                    }
+                }
+                if (gameRes.ok) {
+                    gameStateJson = gameRes.json
+                    dataCache.putObject(keyUid, "gameState", gameRes.json)
+                    gameRes.json.optJSONObject("level")?.let {
+                        investorLevelJson = it
+                        dataCache.putObject(keyUid, "investorLevel", it)
+                    }
+                    gameRes.json.optJSONArray("levels")?.let {
+                        investorLevelsList = toList(it)
+                        dataCache.putArray(keyUid, "investorLevels", it)
+                    }
+                }
                 if (cfgRes.ok || goalsRes.ok || sugsRes.ok) {
                     if (cfgRes.ok) dataCache.putObject(keyUid, "agentCfg", cfgRes.json)
                     if (goalsRes.ok) dataCache.putObject(keyUid, "agentGoals", goalsRes.json)
@@ -632,11 +664,11 @@ private fun ArthaSutraRoot(
                                     "notifications" -> "Notifications & History"
                                     "portfolio" -> "Portfolio (Zerodha)"
                                     else -> when (pagerState.currentPage) {
-                                        0 -> "Goals & Agents"
+                                        0 -> "Goals"
                                         1 -> "Today's Market"
                                         2 -> "Playground"
                                         3 -> "Watchlist"
-                                        else -> "Talk to AI"
+                                        else -> "AI Setup"
                                     }
                                 },
                                 fontWeight = FontWeight.SemiBold,
@@ -957,6 +989,9 @@ private fun ArthaSutraRoot(
                             aiStatusJson = JSONObject()
                             unreadAlertCount = 0
                             agentHubState = AgentHubState()
+                            investorLevelJson = JSONObject()
+                            investorLevelsList = emptyList()
+                            gameStateJson = JSONObject()
                             marketTodayJson = JSONObject()
                             refreshingAiSource = ""
                             isRunningAgent = false
@@ -1141,6 +1176,7 @@ private fun ArthaSutraRoot(
                                     }
                                 },
                                 onOpenUrl = onOpenExternal,
+                                onOpenAiSetupTab = { scope.launch { pagerState.animateScrollToPage(4) } },
                             )
                             1 -> MarketTab(
                                 marketJson = marketTodayJson,
@@ -1153,9 +1189,49 @@ private fun ArthaSutraRoot(
                             2 -> PlaygroundTab(
                                 simulationJson = simulationJson,
                                 agentSuggestions = agentHubState.suggestions,
+                                gameStateJson = gameStateJson,
+                                investorLevelJson = investorLevelJson,
                                 isRefreshing = isRefreshing,
                                 onRefresh = {
                                     scope.launch { refreshPlayground() }
+                                },
+                                onStartGame = { topic, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.startGame(tokenStore.accessToken, topic = topic, useAi = true)
+                                        if (r.ok) {
+                                            gameStateJson = r.json
+                                            dataCache.putObject(userId.ifBlank { "default" }, "gameState", r.json)
+                                            r.json.optJSONObject("level")?.let { investorLevelJson = it }
+                                            onDone(true, r.json, "")
+                                        } else {
+                                            onDone(false, JSONObject(), r.error.ifBlank { "Could not start game" })
+                                        }
+                                    }
+                                },
+                                onAnswerGame = { optId, msg, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.answerGame(tokenStore.accessToken, optionId = optId, message = msg, useAi = true)
+                                        if (r.ok) {
+                                            gameStateJson = r.json
+                                            dataCache.putObject(userId.ifBlank { "default" }, "gameState", r.json)
+                                            r.json.optJSONObject("level")?.let { investorLevelJson = it }
+                                            onDone(true, r.json, "")
+                                        } else {
+                                            onDone(false, JSONObject(), r.error.ifBlank { "Could not submit move" })
+                                        }
+                                    }
+                                },
+                                onResetGame = { onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.resetGame(tokenStore.accessToken)
+                                        if (r.ok) {
+                                            gameStateJson = r.json
+                                            dataCache.putObject(userId.ifBlank { "default" }, "gameState", r.json)
+                                            onDone(true, r.json, "")
+                                        } else {
+                                            onDone(false, JSONObject(), r.error.ifBlank { "Could not reset game" })
+                                        }
+                                    }
                                 },
                                 onSearchInstruments = { q, type ->
                                     val r = ArthaSutraApi.searchInstruments(tokenStore.accessToken, q, type)
@@ -1258,9 +1334,82 @@ private fun ArthaSutraRoot(
                                 unreadCount = unreadAlertCount,
                                 recentAlerts = alertHistory,
                                 recentNotes = thesisNotes,
+                                hubState = agentHubState,
+                                investorLevel = investorLevelJson,
+                                investorLevels = investorLevelsList,
                                 isRefreshing = isRefreshing,
+                                isRunningAgent = isRunningAgent,
                                 refreshingSource = refreshingAiSource,
                                 onRefresh = { scope.launch { refreshAll() } },
+                                onSelectInvestorLevel = { levelId, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.setInvestorLevel(tokenStore.accessToken, levelId)
+                                        if (r.ok) {
+                                            val keyUid = userId.ifBlank { "default" }
+                                            r.json.optJSONObject("level")?.let {
+                                                investorLevelJson = it
+                                                dataCache.putObject(keyUid, "investorLevel", it)
+                                            }
+                                            r.json.optJSONArray("levels")?.let {
+                                                investorLevelsList = toList(it)
+                                                dataCache.putArray(keyUid, "investorLevels", it)
+                                            }
+                                            snackbar.showSnackbar("Level updated to ${r.json.optJSONObject("level")?.optString("name").orEmpty().ifBlank { levelId }}")
+                                            onDone(true, "Updated")
+                                        } else {
+                                            snackbar.showSnackbar("Could not update level: ${r.error}")
+                                            onDone(false, r.error)
+                                        }
+                                    }
+                                },
+                                onSaveAgentConfig = { payload, onDone ->
+                                    scope.launch {
+                                        val r = AgentRepository.saveConfig(tokenStore.accessToken, payload)
+                                        if (r.ok) {
+                                            refreshAll()
+                                            onDone(true, r.message)
+                                        } else {
+                                            onDone(false, r.error)
+                                        }
+                                    }
+                                },
+                                onRecheckAgentKey = { onDone ->
+                                    scope.launch {
+                                        val r = AgentRepository.recheckKey(tokenStore.accessToken)
+                                        refreshAll()
+                                        if (r.ok) {
+                                            onDone(true, r.message)
+                                        } else {
+                                            onDone(false, r.error)
+                                        }
+                                    }
+                                },
+                                onDeleteAgentKey = {
+                                    scope.launch {
+                                        val r = AgentRepository.deleteKey(tokenStore.accessToken)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
+                                onRunAgentNow = {
+                                    scope.launch {
+                                        isRunningAgent = true
+                                        try {
+                                            val r = AgentRepository.runNow(tokenStore.accessToken)
+                                            if (r.ok) refreshAll()
+                                            snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                        } finally {
+                                            isRunningAgent = false
+                                        }
+                                    }
+                                },
+                                onApproveExtraRuns = { extra ->
+                                    scope.launch {
+                                        val r = AgentRepository.approveUsage(tokenStore.accessToken, extraRuns = extra)
+                                        if (r.ok) refreshAll()
+                                        snackbar.showSnackbar(if (r.ok) r.message else r.error)
+                                    }
+                                },
                                 onRefreshSource = { src ->
                                     scope.launch {
                                         refreshingAiSource = src

@@ -403,6 +403,41 @@ object ArthaSutraApi {
     suspend fun revokeConnectorLink(token: String): ApiResult =
         request("/api/mcp/connector-link", method = "DELETE", token = token)
 
+    suspend fun getInvestorLevel(token: String): ApiResult =
+        request("/api/profile/level", method = "GET", token = token)
+
+    suspend fun setInvestorLevel(token: String, level: String): ApiResult =
+        request(
+            "/api/profile/level",
+            method = "POST",
+            jsonBody = JSONObject().put("level", level.trim().lowercase()),
+            token = token,
+        )
+
+    suspend fun getGameState(token: String): ApiResult =
+        request("/api/game/state", method = "GET", token = token)
+
+    suspend fun startGame(token: String, topic: String = "", useAi: Boolean = true): ApiResult {
+        val payload = JSONObject().put("useAi", useAi)
+        if (topic.isNotBlank()) payload.put("topic", topic.trim())
+        return request("/api/game/start", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun answerGame(
+        token: String,
+        optionId: String = "",
+        message: String = "",
+        useAi: Boolean = true,
+    ): ApiResult {
+        val payload = JSONObject().put("useAi", useAi)
+        if (optionId.isNotBlank()) payload.put("optionId", optionId.trim())
+        if (message.isNotBlank()) payload.put("message", message.trim())
+        return request("/api/game/answer", method = "POST", jsonBody = payload, token = token)
+    }
+
+    suspend fun resetGame(token: String): ApiResult =
+        request("/api/game/reset", method = "POST", jsonBody = JSONObject(), token = token)
+
     suspend fun request(
         path: String,
         method: String = "GET",
