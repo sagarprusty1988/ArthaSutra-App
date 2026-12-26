@@ -2952,7 +2952,7 @@ fun PlaygroundTab(
                         gameInputText = ""
                         onSyncGameProgress()
                         if (firstChapterTopic.isNotBlank()) {
-                            startLocalSession(newSession = true, chapterOverride = firstChapterTopic)
+                            triggerStartGame(newSession = true, chapterOverride = firstChapterTopic)
                         } else {
                             localSessionQueue = emptyList()
                             localSessionIndex = 0
