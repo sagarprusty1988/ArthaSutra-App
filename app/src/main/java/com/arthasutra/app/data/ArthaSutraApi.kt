@@ -417,17 +417,27 @@ object ArthaSutraApi {
     suspend fun getGameState(token: String): ApiResult =
         request("/api/game/state", method = "GET", token = token)
 
-    suspend fun startGame(token: String, topic: String = "", useAi: Boolean = true): ApiResult {
-        val payload = JSONObject().put("useAi", useAi)
+    suspend fun startGame(
+        token: String,
+        topic: String = "",
+        useAi: Boolean = false,
+        newSession: Boolean = false,
+    ): ApiResult {
+        val payload = JSONObject()
+            .put("useAi", useAi)
+            .put("newSession", newSession)
         if (topic.isNotBlank()) payload.put("topic", topic.trim())
         return request("/api/game/start", method = "POST", jsonBody = payload, token = token)
     }
+
+    suspend fun prefetchGame(token: String): ApiResult =
+        request("/api/game/prefetch", method = "POST", jsonBody = JSONObject(), token = token)
 
     suspend fun answerGame(
         token: String,
         optionId: String = "",
         message: String = "",
-        useAi: Boolean = true,
+        useAi: Boolean = false,
     ): ApiResult {
         val payload = JSONObject().put("useAi", useAi)
         if (optionId.isNotBlank()) payload.put("optionId", optionId.trim())

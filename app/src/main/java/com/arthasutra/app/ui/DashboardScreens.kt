@@ -1,6 +1,7 @@
 package com.arthasutra.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -9,9 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1057,13 +1061,35 @@ fun WatchlistTab(
                         val schemeCode = item.optString("schemeCode").trim()
                         val mfCategory = item.optString("category").trim()
 
+                        val priorityBarColor = when (priority) {
+                            "high" -> colors.orange
+                            "low" -> colors.slate
+                            else -> Color(0xFF0D9488) // cool teal
+                        }
+                        val watchlistTint = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                            Color(0xFF2DD4BF)
+                        } else {
+                            Color(0xFF0D9488)
+                        }
+
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { expandedKey = if (isExpanded) null else cardKey },
                             shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = watchlistTint.copy(alpha = 0.08f),
+                            ),
+                            border = BorderStroke(1.dp, watchlistTint.copy(alpha = 0.22f)),
                         ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(priorityBarColor),
+                                )
+                                Column(modifier = Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1285,6 +1311,7 @@ fun WatchlistTab(
                                             }
                                         }
                                     }
+                                }
                                 }
                             }
                         }
@@ -1763,14 +1790,20 @@ fun KiteSyncTab(
             contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
         ) {
             item {
+                val sapphireTint = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    Color(0xFF60A5FA)
+                } else {
+                    Color(0xFF3B82F6)
+                }
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    colors = CardDefaults.cardColors(containerColor = sapphireTint.copy(alpha = 0.11f)),
+                    border = BorderStroke(1.dp, sapphireTint.copy(alpha = 0.28f)),
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            IconBadge(Icons.Rounded.AccountBalanceWallet, colors.orange)
+                            IconBadge(Icons.Rounded.AccountBalanceWallet, sapphireTint)
                             Column {
                                 Text(
                                     text = if (kiteConnected) "Zerodha Kite (Read-Only)" else "Link Zerodha Kite",
@@ -1981,12 +2014,15 @@ fun KiteSyncTab(
                     }
                     val cardKey = "m_${sym}_$exch"
                     val isExpanded = expandedKey == cardKey
+                    val holdingTint = if (!hasLivePrice) colors.slate else if (isUp) colors.green else colors.red
 
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { expandedKey = if (isExpanded) null else cardKey },
                         shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = holdingTint.copy(alpha = 0.06f)),
+                        border = BorderStroke(1.dp, holdingTint.copy(alpha = 0.20f)),
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(

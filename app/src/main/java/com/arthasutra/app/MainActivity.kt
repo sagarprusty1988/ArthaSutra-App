@@ -1195,14 +1195,30 @@ private fun ArthaSutraRoot(
                                 onRefresh = {
                                     scope.launch { refreshPlayground() }
                                 },
-                                onStartGame = { topic, onDone ->
+                                onPrefetchGame = {
                                     scope.launch {
-                                        val r = ArthaSutraApi.startGame(tokenStore.accessToken, topic = topic, useAi = true)
+                                        runCatching { ArthaSutraApi.prefetchGame(tokenStore.accessToken) }
+                                    }
+                                },
+                                onOpenAiSetupTab = {
+                                    scope.launch { pagerState.animateScrollToPage(4) }
+                                },
+                                onStartGame = { topic, newSession, onDone ->
+                                    scope.launch {
+                                        val r = ArthaSutraApi.startGame(
+                                            tokenStore.accessToken,
+                                            topic = topic,
+                                            useAi = false,
+                                            newSession = newSession,
+                                        )
                                         if (r.ok) {
                                             gameStateJson = r.json
                                             dataCache.putObject(userId.ifBlank { "default" }, "gameState", r.json)
                                             r.json.optJSONObject("level")?.let { investorLevelJson = it }
                                             onDone(true, r.json, "")
+                                            scope.launch {
+                                                runCatching { ArthaSutraApi.prefetchGame(tokenStore.accessToken) }
+                                            }
                                         } else {
                                             onDone(false, JSONObject(), r.error.ifBlank { "Could not start game" })
                                         }
@@ -1210,7 +1226,12 @@ private fun ArthaSutraRoot(
                                 },
                                 onAnswerGame = { optId, msg, onDone ->
                                     scope.launch {
-                                        val r = ArthaSutraApi.answerGame(tokenStore.accessToken, optionId = optId, message = msg, useAi = true)
+                                        val r = ArthaSutraApi.answerGame(
+                                            tokenStore.accessToken,
+                                            optionId = optId,
+                                            message = msg,
+                                            useAi = false,
+                                        )
                                         if (r.ok) {
                                             gameStateJson = r.json
                                             dataCache.putObject(userId.ifBlank { "default" }, "gameState", r.json)

@@ -31,8 +31,11 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -41,12 +44,14 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,16 +73,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.arthasutra.app.data.ResearchSuggestion
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+
+private const val SESSION_TOTAL_QUESTIONS = 5
+private const val MAX_ATTEMPTS = 2
 
 private data class GameRecommendation(
     val symbol: String,
@@ -90,13 +102,33 @@ private data class GameRecommendation(
     val reason: String,
 )
 
+private data class SessionRoundResult(
+    val roundNumber: Int,
+    val emoji: String,
+    val title: String,
+    val verdict: String,
+    val scoreDelta: Int,
+    val won: Boolean,
+)
+
 private data class GameConsequence(
     val userMove: String,
     val verdict: String,
     val scoreDelta: Int,
     val reply: String,
+    val punchline: String,
+    val hint: String,
     val followUpQuestion: String,
+    val status: String,
+    val roundResolved: Boolean,
     val recommendation: GameRecommendation?,
+)
+
+private data class PlaygroundMissionData(
+    val title: String,
+    val summary: String,
+    val primaryPick: GameRecommendation?,
+    val secondaryPick: GameRecommendation?,
 )
 
 private fun parseGameRecommendation(obj: JSONObject?): GameRecommendation? {
@@ -115,10 +147,55 @@ private fun parseGameRecommendation(obj: JSONObject?): GameRecommendation? {
     )
 }
 
+private fun parsePlaygroundMission(obj: JSONObject?): PlaygroundMissionData? {
+    if (obj == null || obj.length() == 0) return null
+    val primary = parseGameRecommendation(obj.optJSONObject("primaryPick"))
+    val secondary = parseGameRecommendation(obj.optJSONObject("secondaryPick"))
+    if (primary == null && secondary == null) return null
+    return PlaygroundMissionData(
+        title = obj.optString("title").ifBlank { "Your Playground Mission" },
+        summary = obj.optString("summary").ifBlank { obj.optString("description") },
+        primaryPick = primary,
+        secondaryPick = secondary,
+    )
+}
+
+private fun jsonArrayToStringSet(arr: JSONArray?): Set<String> {
+    if (arr == null) return emptySet()
+    val set = mutableSetOf<String>()
+    for (i in 0 until arr.length()) {
+        val v = arr.optString(i).trim().lowercase()
+        if (v.isNotBlank()) set.add(v)
+    }
+    return set
+}
+
+private fun parseSessionRounds(arr: JSONArray?): List<SessionRoundResult> {
+    if (arr == null) return emptyList()
+    return (0 until arr.length()).mapNotNull { idx ->
+        val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+        val verdict = obj.optString("verdict").ifBlank { "logged" }.lowercase()
+        val delta = obj.optInt("scoreDelta", obj.optInt("score", 0))
+        val won = when {
+            obj.has("correct") -> obj.optBoolean("correct", false)
+            obj.has("won") -> obj.optBoolean("won", false)
+            else -> verdict in listOf("sharp", "solid", "win", "correct", "great", "disciplined") || delta >= 15
+        }
+        SessionRoundResult(
+            roundNumber = obj.optInt("round", obj.optInt("index", idx + 1)),
+            emoji = obj.optString("emoji").ifBlank { if (won) "🎯" else "💥" },
+            title = obj.optString("title").ifBlank { "Q${idx + 1}" },
+            verdict = verdict,
+            scoreDelta = delta,
+            won = won,
+        )
+    }
+}
+
 /**
  * Full-screen swipeable Playground tab (no popup!).
  * Features a crisp Game | Simulator segmented toggle:
- * - Game: Finance Literacy Chatbot Arena Game with realistic scenarios, verdicts, & Simulator handoff.
+ * - Game: 5-Question Finance Literacy Arena Quiz with AI binding warning, 2-attempt rule, & Playground Mission handoff.
  * - Simulator: Simple tabular dummy-₹ paper trading with instant + (buy) and - (sell) buttons.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -130,9 +207,11 @@ fun PlaygroundTab(
     investorLevelJson: JSONObject = JSONObject(),
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
-    onStartGame: (topic: String, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, cb -> cb(false, JSONObject(), "Unavailable") },
+    onStartGame: (topic: String, newSession: Boolean, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, _, cb -> cb(false, JSONObject(), "Unavailable") },
+    onPrefetchGame: () -> Unit = {},
     onAnswerGame: (optionId: String, message: String, onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { _, _, cb -> cb(false, JSONObject(), "Unavailable") },
     onResetGame: (onDone: (ok: Boolean, res: JSONObject, err: String) -> Unit) -> Unit = { cb -> cb(false, JSONObject(), "Unavailable") },
+    onOpenAiSetupTab: () -> Unit = {},
     onSearchInstruments: suspend (query: String, type: String) -> List<JSONObject> = { _, _ -> emptyList() },
     onSetCapital: (startingCash: Double, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit = { _, cb -> cb(false, "Unavailable") },
     onTrade: (SimOrderRequest, onDone: (ok: Boolean, msg: String) -> Unit) -> Unit,
@@ -141,6 +220,12 @@ fun PlaygroundTab(
     onOpenUrl: (String) -> Unit = {},
 ) {
     val colors = semanticColors()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // Theme-aware tonal accent colors for Arena Game & Simulator
+    val indigoAccent = if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
+    val tealAccent = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D9488)
+    val goldAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+
     var activeMode by remember { mutableStateOf("game") } // "game" | "simulator"
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -148,6 +233,7 @@ fun PlaygroundTab(
     var searchDoneFor by remember { mutableStateOf("") }
     var newOrderMode by remember { mutableStateOf("delivery") } // intraday | delivery | lumpsum
     var prefillHint by remember { mutableStateOf<GameRecommendation?>(null) }
+    var missionSecondaryHint by remember { mutableStateOf<GameRecommendation?>(null) }
     var categoryFilter by remember { mutableStateOf("all") } // all | eq | mf | etf | intraday | delivery
     var showAskAi by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
@@ -158,21 +244,79 @@ fun PlaygroundTab(
 
     // Arena Game local state (hydrated from gameStateJson & updated on each turn)
     var localGameScenario by remember { mutableStateOf<JSONObject?>(null) }
+    var localLastAnswer by remember { mutableStateOf<JSONObject?>(null) }
+    var localEliminatedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var localGameTurns by remember { mutableStateOf<List<GameConsequence>>(emptyList()) }
+    var localSessionRounds by remember { mutableStateOf<List<SessionRoundResult>>(emptyList()) }
+    var localAttemptsUsed by remember { mutableStateOf(0) }
+    var localRoundResolved by remember { mutableStateOf(false) }
+    var localRoundStatus by remember { mutableStateOf("") } // "" | "retry" | "resolved"
+    var localRoastMessage by remember { mutableStateOf("") }
+    var localHintMessage by remember { mutableStateOf("") }
+    var localCorrectOptionId by remember { mutableStateOf("") }
+    var localSessionComplete by remember { mutableStateOf(false) }
+    var localMission by remember { mutableStateOf<PlaygroundMissionData?>(null) }
     var gameInputText by remember { mutableStateOf("") }
     var gameBusy by remember { mutableStateOf(false) }
     var gameError by remember { mutableStateOf("") }
     var selectedTopic by remember { mutableStateOf("") }
 
     val stateObj = gameStateJson.optJSONObject("state") ?: gameStateJson
+    val aiStatusObj = gameStateJson.optJSONObject("aiStatus") ?: stateObj.optJSONObject("aiStatus")
+    val aiConnected = aiStatusObj?.optBoolean("connected", false) ?: false
+    val aiBadgeColor = aiStatusObj?.optString("badgeColor").orEmpty().lowercase()
+    val aiShowWarning = !aiConnected || aiBadgeColor == "red"
+    val aiReason = aiStatusObj?.optString("reason").orEmpty()
+    val aiLabel = aiStatusObj?.optString("label").orEmpty()
+    val aiProvider = aiStatusObj?.optString("provider").orEmpty()
+    val aiModelId = aiStatusObj?.optString("modelId").orEmpty()
+
     val gameScore = stateObj.optInt("score", 0)
     val gameStreak = stateObj.optInt("streak", 0)
+    val sessionObj = stateObj.optJSONObject("session") ?: gameStateJson.optJSONObject("session")
+    val sessionTotal = sessionObj?.optInt("totalQuestions", SESSION_TOTAL_QUESTIONS)
+        ?.takeIf { it > 0 } ?: SESSION_TOTAL_QUESTIONS
+    val backendSessionRounds = remember(sessionObj, stateObj) {
+        parseSessionRounds(
+            sessionObj?.optJSONArray("rounds")
+                ?: sessionObj?.optJSONArray("results")
+                ?: stateObj.optJSONArray("sessionResults"),
+        )
+    }
+    val sessionRounds = if (localSessionRounds.size >= backendSessionRounds.size) localSessionRounds else backendSessionRounds
+    val sessionComplete = localSessionComplete ||
+        (localLastAnswer?.optBoolean("sessionComplete", false) == true) ||
+        (sessionObj?.optBoolean("complete", false) == true) ||
+        (sessionObj?.optBoolean("sessionComplete", false) == true) ||
+        (stateObj.optBoolean("sessionComplete", false))
+
+    val activeMission = localMission
+        ?: parsePlaygroundMission(localLastAnswer?.optJSONObject("playgroundMission"))
+        ?: parsePlaygroundMission(gameStateJson.optJSONObject("playgroundMission"))
+        ?: parsePlaygroundMission(stateObj.optJSONObject("playgroundMission"))
+        ?: parsePlaygroundMission(sessionObj?.optJSONObject("playgroundMission"))
+
     val currentScenario = localGameScenario
+        ?: stateObj.optJSONObject("activeScenario")
         ?: stateObj.optJSONObject("currentScenario")
         ?: stateObj.optJSONObject("scenario")
     val levelObj = gameStateJson.optJSONObject("level")?.takeIf { it.length() > 0 } ?: investorLevelJson
     val levelName = levelObj.optString("name").ifBlank { "Rookie" }
     val levelBadge = levelObj.optString("badge").ifBlank { "Hungriest" }
+
+    // Sync local round state when scenario changes from backend refresh
+    val activeScenarioId = currentScenario?.optString("id").orEmpty()
+    LaunchedEffect(activeScenarioId) {
+        if (currentScenario != null && localGameScenario == null) {
+            localEliminatedIds = jsonArrayToStringSet(currentScenario.optJSONArray("eliminatedOptionIds"))
+            localAttemptsUsed = currentScenario.optInt("attemptsUsed", localEliminatedIds.size)
+            localRoundResolved = currentScenario.optBoolean("roundResolved", false)
+            localRoundStatus = currentScenario.optString("status").lowercase()
+            if (localRoundResolved) {
+                localCorrectOptionId = currentScenario.optString("correctOptionId").lowercase()
+            }
+        }
+    }
 
     val startingCash = simulationJson.optDouble("startingCash", 1_000_000.0)
     val cash = simulationJson.optDouble("cash", startingCash)
@@ -206,6 +350,124 @@ fun PlaygroundTab(
             "Cash ${formatInr(cash, 0)}, Invested ${formatInr(invested, 0)}, P&L ${formatInr(totalPnl, 0)}" +
             (if (syms.isNotBlank()) ", holdings: $syms" else "") +
             ". Give concise educational risk & diversification feedback."
+    }
+
+    fun applyNewScenario(scen: JSONObject?, clearSession: Boolean) {
+        localGameScenario = scen
+        localLastAnswer = null
+        localEliminatedIds = jsonArrayToStringSet(scen?.optJSONArray("eliminatedOptionIds"))
+        localAttemptsUsed = scen?.optInt("attemptsUsed", 0) ?: 0
+        localRoundResolved = scen?.optBoolean("roundResolved", false) ?: false
+        localRoundStatus = scen?.optString("status").orEmpty().lowercase()
+        localRoastMessage = ""
+        localHintMessage = ""
+        localCorrectOptionId = if (localRoundResolved) scen?.optString("correctOptionId").orEmpty().lowercase() else ""
+        if (clearSession) {
+            localSessionRounds = emptyList()
+            localSessionComplete = false
+            localMission = null
+            localGameTurns = emptyList()
+        }
+    }
+
+    fun triggerStartGame(newSession: Boolean) {
+        gameBusy = true
+        gameError = ""
+        onStartGame(selectedTopic, newSession) { ok, res, err ->
+            gameBusy = false
+            if (ok) {
+                applyNewScenario(res.optJSONObject("scenario"), clearSession = newSession)
+                val completeFromRes = res.optBoolean("sessionComplete", false)
+                if (completeFromRes) {
+                    localSessionComplete = true
+                    localMission = parsePlaygroundMission(res.optJSONObject("playgroundMission"))
+                }
+            } else {
+                gameError = err.ifBlank { "Could not start round" }
+            }
+        }
+    }
+
+    fun handleAnswerResult(userMoveText: String, chosenOptionId: String, res: JSONObject) {
+        localLastAnswer = res
+        val respStatus = res.optString("status").lowercase()
+        val respElim = jsonArrayToStringSet(res.optJSONArray("eliminatedOptionIds"))
+        val attemptsUsedVal = res.optInt("attemptsUsed", if (respStatus == "retry") 1 else (localAttemptsUsed + 1).coerceAtMost(MAX_ATTEMPTS))
+        val attemptsLeftVal = res.optInt("attemptsLeft", (MAX_ATTEMPTS - attemptsUsedVal).coerceAtLeast(0))
+        val resolvedVal = when {
+            res.has("roundResolved") -> res.optBoolean("roundResolved", false)
+            respStatus == "retry" -> false
+            respStatus == "resolved" || respStatus == "correct" || respStatus == "failed" -> true
+            else -> attemptsLeftVal <= 0 || res.optString("verdict").lowercase() in listOf("sharp", "solid", "win", "correct", "great", "disciplined")
+        }
+
+        localAttemptsUsed = attemptsUsedVal
+        localRoundResolved = resolvedVal
+        localRoundStatus = if (resolvedVal) "resolved" else if (respStatus.isNotBlank()) respStatus else "retry"
+
+        val mergedElim = localEliminatedIds.toMutableSet()
+        mergedElim.addAll(respElim)
+        if (!resolvedVal && chosenOptionId.isNotBlank()) {
+            mergedElim.add(chosenOptionId.lowercase())
+        }
+        localEliminatedIds = mergedElim
+
+        val replyText = res.optString("reply").ifBlank { res.optString("explanation") }
+        val punchlineText = res.optString("punchline").ifBlank { res.optString("roast") }
+        val hintText = res.optString("hint")
+        val verdictText = res.optString("verdict").ifBlank { if (resolvedVal) "LOGGED" else "RETRY" }
+        val scoreDelta = res.optInt("scoreDelta", 0)
+
+        if (!resolvedVal) {
+            localRoastMessage = punchlineText.ifBlank { replyText.ifBlank { "Ooh, market trap spotted! Not quite — take another shot." } }
+            localHintMessage = hintText.ifBlank { res.optString("followUpQuestion") }
+            localCorrectOptionId = "" // Strictly never reveal on Attempt 1 retry
+        } else {
+            localCorrectOptionId = res.optString("correctOptionId").lowercase()
+                .ifBlank { res.optJSONObject("scenario")?.optString("correctOptionId").orEmpty().lowercase() }
+            localRoastMessage = punchlineText
+            localHintMessage = hintText
+
+            val scenEmoji = currentScenario?.optString("emoji").orEmpty().ifBlank { "🎯" }
+            val scenTitle = currentScenario?.optString("title").orEmpty().ifBlank { "Q${sessionRounds.size + 1}" }
+            val wonRound = when {
+                res.has("correct") -> res.optBoolean("correct", false)
+                res.has("won") -> res.optBoolean("won", false)
+                else -> verdictText.lowercase() in listOf("sharp", "solid", "win", "correct", "great", "disciplined") ||
+                    (localCorrectOptionId.isNotBlank() && chosenOptionId.lowercase() == localCorrectOptionId)
+            }
+            val nextRoundEntry = SessionRoundResult(
+                roundNumber = sessionRounds.size + 1,
+                emoji = scenEmoji,
+                title = scenTitle,
+                verdict = verdictText.lowercase(),
+                scoreDelta = scoreDelta,
+                won = wonRound,
+            )
+            if (localSessionRounds.size < sessionTotal) {
+                localSessionRounds = localSessionRounds + nextRoundEntry
+            }
+
+            val consequence = GameConsequence(
+                userMove = userMoveText,
+                verdict = verdictText,
+                scoreDelta = scoreDelta,
+                reply = replyText,
+                punchline = punchlineText,
+                hint = hintText,
+                followUpQuestion = res.optString("followUpQuestion"),
+                status = localRoundStatus,
+                roundResolved = true,
+                recommendation = parseGameRecommendation(res.optJSONObject("recommendation")),
+            )
+            localGameTurns = listOf(consequence) + localGameTurns
+
+            val sessComplete = res.optBoolean("sessionComplete", false)
+            if (sessComplete || localSessionRounds.size >= sessionTotal) {
+                localSessionComplete = true
+                parsePlaygroundMission(res.optJSONObject("playgroundMission"))?.let { localMission = it }
+            }
+        }
     }
 
     LaunchedEffect(searchQuery) {
@@ -249,14 +511,15 @@ fun PlaygroundTab(
             }
 
             if (activeMode == "game") {
-                // Header strip: Score, Streak, Level badge, Reset / New Round
+                // Header strip: Indigo/Violet hero with Score, Streak, Level badge, Reset / New Quiz
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            containerColor = indigoAccent.copy(alpha = 0.11f),
                         ),
+                        border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.28f)),
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
@@ -268,29 +531,37 @@ fun PlaygroundTab(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    IconBadge(Icons.Rounded.SportsEsports, colors.purple)
+                                    IconBadge(Icons.Rounded.SportsEsports, indigoAccent)
                                     Column {
                                         Text("Arena Game", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                        StatusPill("$levelName • $levelBadge", colors.blue)
-                                    }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(
-                                        onClick = {
-                                            gameBusy = true
-                                            gameError = ""
-                                            onStartGame(selectedTopic) { ok, res, err ->
-                                                gameBusy = false
-                                                if (ok) {
-                                                    localGameScenario = res.optJSONObject("scenario")
-                                                } else {
-                                                    gameError = err.ifBlank { "Could not start round" }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            StatusPill("$levelName • $levelBadge", indigoAccent)
+                                            if (!aiShowWarning) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = colors.green.copy(alpha = 0.14f),
+                                                    border = BorderStroke(1.dp, colors.green.copy(alpha = 0.35f)),
+                                                ) {
+                                                    Text(
+                                                        aiLabel.ifBlank { "AI Ready • Queue Ready" },
+                                                        color = colors.green,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    )
                                                 }
                                             }
-                                        },
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = { triggerStartGame(newSession = true) },
                                         enabled = !gameBusy,
                                     ) {
-                                        Text("New Round", style = MaterialTheme.typography.labelMedium)
+                                        Text("New Quiz", style = MaterialTheme.typography.labelMedium, color = indigoAccent, fontWeight = FontWeight.SemiBold)
                                     }
                                     IconButton(
                                         onClick = {
@@ -299,8 +570,7 @@ fun PlaygroundTab(
                                             onResetGame { ok, _, err ->
                                                 gameBusy = false
                                                 if (ok) {
-                                                    localGameScenario = null
-                                                    localGameTurns = emptyList()
+                                                    applyNewScenario(null, clearSession = true)
                                                     gameInputText = ""
                                                 } else {
                                                     gameError = err.ifBlank { "Could not reset game" }
@@ -314,7 +584,7 @@ fun PlaygroundTab(
                                     }
                                 }
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            HorizontalDivider(color = indigoAccent.copy(alpha = 0.18f))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -328,7 +598,152 @@ fun PlaygroundTab(
                                     Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = colors.orange, modifier = Modifier.size(18.dp))
                                     MetricCell("Streak", "$gameStreak", valueColor = colors.orange)
                                 }
-                                MetricCell("Rounds", "${localGameTurns.size}", modifier = Modifier.weight(0.8f))
+                                MetricCell(
+                                    "Quiz",
+                                    "${sessionRounds.size.coerceAtMost(sessionTotal)}/$sessionTotal",
+                                    valueColor = indigoAccent,
+                                    modifier = Modifier.weight(0.8f),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Prominent Red AI Binding Warning Card when AI is not connected
+                if (aiShowWarning) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.red.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, colors.red.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ErrorOutline,
+                                        contentDescription = "AI Not Connected",
+                                        tint = colors.red,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "AI Not Connected • Playing Fast Curated Quiz",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.red,
+                                        )
+                                        Text(
+                                            aiReason.ifBlank {
+                                                if (aiProvider.isNotBlank() || aiModelId.isNotBlank()) {
+                                                    "Check your $aiProvider ${aiModelId.ifBlank { "model" }} key in the AI tab for personalized live rounds."
+                                                } else {
+                                                    "Add a Gemini, OpenAI, or Claude key in the AI tab for fresh AI-generated scenarios."
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onOpenAiSetupTab,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = colors.red.copy(alpha = 0.18f),
+                                            contentColor = colors.red,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("Fix in AI Tab →", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Crisp Graphical 5-Step Quiz Session Progress Row (Q1–Q5)
+                item {
+                    val activeIdx = if (sessionComplete) sessionTotal else sessionRounds.size.coerceAtMost(sessionTotal - 1)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (i in 0 until sessionTotal) {
+                                val doneRound = sessionRounds.getOrNull(i)
+                                val isCurrent = !sessionComplete && i == activeIdx && currentScenario != null
+                                val dotColor = when {
+                                    doneRound != null -> when (doneRound.verdict) {
+                                        "sharp", "solid", "win", "correct", "great", "disciplined" -> colors.green
+                                        "risky", "retry" -> colors.amber
+                                        else -> if (doneRound.won) colors.green else colors.red
+                                    }
+                                    isCurrent -> indigoAccent
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (doneRound != null) dotColor.copy(alpha = 0.18f)
+                                                else if (isCurrent) indigoAccent.copy(alpha = 0.22f)
+                                                else MaterialTheme.colorScheme.surface,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (doneRound != null) dotColor else if (isCurrent) indigoAccent else Color.Transparent,
+                                            border = BorderStroke(
+                                                width = if (isCurrent) 2.dp else 1.5.dp,
+                                                color = dotColor,
+                                            ),
+                                            modifier = Modifier.size(if (isCurrent) 14.dp else 12.dp),
+                                        ) {}
+                                    }
+                                    Text(
+                                        "Q${i + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isCurrent || doneRound != null) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) indigoAccent else if (doneRound != null) dotColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (i < sessionTotal - 1) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(2.dp)
+                                            .padding(horizontal = 4.dp)
+                                            .clip(RoundedCornerShape(1.dp))
+                                            .background(
+                                                if (doneRound != null) dotColor.copy(alpha = 0.6f)
+                                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -339,6 +754,7 @@ fun PlaygroundTab(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = colors.red.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, colors.red.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(gameError, style = MaterialTheme.typography.bodySmall, color = colors.red, modifier = Modifier.padding(10.dp))
@@ -346,14 +762,172 @@ fun PlaygroundTab(
                     }
                 }
 
-                // Topic chips + Start Round when no active scenario yet
-                if (currentScenario == null) {
+                // 5/5 Mission Complete Scorecard -> Playground
+                if (sessionComplete && (activeMission != null || sessionRounds.size >= sessionTotal)) {
+                    val sessionTotalScore = sessionRounds.sumOf { it.scoreDelta }
                     item {
-                        Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = goldAccent.copy(alpha = 0.13f),
+                            ),
+                            border = BorderStroke(1.5.dp, goldAccent.copy(alpha = 0.45f)),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    IconBadge(Icons.Rounded.EmojiEvents, goldAccent)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Mission Complete! 5/5",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            activeMission?.title ?: "Quiz Complete • Ready to Practice",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    StatusPill(
+                                        "${if (sessionTotalScore >= 0) "+" else ""}$sessionTotalScore pts",
+                                        if (sessionTotalScore >= 0) colors.green else colors.red,
+                                    )
+                                }
+
+                                // 5 Round Emoji/Verdict Tiles
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    sessionRounds.take(sessionTotal).forEachIndexed { idx, r ->
+                                        val tileColor = when (r.verdict) {
+                                            "sharp", "solid", "win", "correct", "great", "disciplined" -> colors.green
+                                            "risky" -> colors.amber
+                                            else -> if (r.won) colors.green else colors.red
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = tileColor.copy(alpha = 0.14f),
+                                            border = BorderStroke(1.dp, tileColor.copy(alpha = 0.35f)),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(r.emoji, fontSize = 18.sp)
+                                                Text("Q${idx + 1}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = tileColor)
+                                                Text(
+                                                    "${if (r.scoreDelta >= 0) "+" else ""}${r.scoreDelta}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = tileColor,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (activeMission != null) {
+                                    if (activeMission.summary.isNotBlank()) {
+                                        Text(
+                                            activeMission.summary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        activeMission.primaryPick?.let { pick ->
+                                            val pColor = if (pick.assetType == "ETF") tealAccent else colors.blue
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = pColor.copy(alpha = 0.12f),
+                                                border = BorderStroke(1.dp, pColor.copy(alpha = 0.32f)),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    StatusPill(pick.assetType, pColor)
+                                                    Text(pick.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(pick.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                        activeMission.secondaryPick?.let { pick ->
+                                            val sColor = when (pick.assetType) {
+                                                "MF" -> colors.amber
+                                                "ETF" -> tealAccent
+                                                else -> colors.purple
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = sColor.copy(alpha = 0.12f),
+                                                border = BorderStroke(1.dp, sColor.copy(alpha = 0.32f)),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    StatusPill(pick.assetType, sColor)
+                                                    Text(pick.symbol, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(pick.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            val launchPick = activeMission.primaryPick ?: activeMission.secondaryPick
+                                            if (launchPick != null) {
+                                                prefillHint = launchPick
+                                                missionSecondaryHint = if (launchPick == activeMission.primaryPick) activeMission.secondaryPick else null
+                                                searchQuery = launchPick.symbol
+                                                newOrderMode = when (launchPick.mode) {
+                                                    "intraday", "lumpsum", "delivery" -> launchPick.mode
+                                                    else -> "delivery"
+                                                }
+                                            }
+                                            activeMode = "simulator"
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                                    ) {
+                                        Text("Launch Playground Mission →", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = { triggerStartGame(newSession = true) },
+                                    enabled = !gameBusy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Play Another 5-Q Quiz", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                } else if (currentScenario == null) {
+                    // Topic chips + Start Quiz when no active scenario yet
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.22f)),
+                        ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Real Money Scenarios, Zero Gyaan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("5-Question Market Quiz • Zero Gyaan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "Pick a topic or jump straight in. Every choice gets an instant consequence card and a real paper-trade idea you can try in the Simulator.",
+                                    "You get 2 attempts per question. Dodge traps, rack up your streak, and unlock a personalized Playground Mission after Q5!",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -370,22 +944,15 @@ fun PlaygroundTab(
                                             selected = selectedTopic == topicKey,
                                             onClick = { selectedTopic = topicKey },
                                             label = { Text(topicLbl, style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = indigoAccent.copy(alpha = 0.16f),
+                                                selectedLabelColor = indigoAccent,
+                                            ),
                                         )
                                     }
                                 }
                                 Button(
-                                    onClick = {
-                                        gameBusy = true
-                                        gameError = ""
-                                        onStartGame(selectedTopic) { ok, res, err ->
-                                            gameBusy = false
-                                            if (ok) {
-                                                localGameScenario = res.optJSONObject("scenario")
-                                            } else {
-                                                gameError = err.ifBlank { "Could not start round" }
-                                            }
-                                        }
-                                    },
+                                    onClick = { triggerStartGame(newSession = true) },
                                     enabled = !gameBusy,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -393,147 +960,314 @@ fun PlaygroundTab(
                                     if (gameBusy) {
                                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Setting up scenario…")
+                                        Text("Setting up Q1…")
                                     } else {
-                                        Text("Start Round", fontWeight = FontWeight.SemiBold)
+                                        Text("Start 5-Q Quiz →", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
                         }
                     }
                 } else {
-                    // Active Scenario Card + Choice Chips + Free-text Input
+                    // Active Scenario Card + 2-Attempt Dots + Trap Tag + Options + Retry/Resolved Feedback
+                    val scenEmoji = currentScenario.optString("emoji").ifBlank { "📈" }
+                    val scenTrapTag = currentScenario.optString("trapTag")
+                        .ifBlank { currentScenario.optString("topic").replace("_", " ") }
+                        .ifBlank { "Market Trap" }
                     val scenTitle = currentScenario.optString("title").ifBlank { "Your Next Move" }
-                    val scenPrompt = currentScenario.optString("prompt")
-                        .ifBlank { currentScenario.optString("situation") }
-                        .ifBlank { currentScenario.optString("question") }
+                    val scenSituation = currentScenario.optString("situation")
+                        .ifBlank { currentScenario.optString("prompt") }
                         .ifBlank { currentScenario.optString("description") }
-                    val scenTag = currentScenario.optString("topic").replace("_", " ").ifBlank { "Scenario" }
+                    val scenQuestion = currentScenario.optString("question")
                     val optionsArr = currentScenario.optJSONArray("options") ?: currentScenario.optJSONArray("choices") ?: JSONArray()
                     val optionsList = (0 until optionsArr.length()).mapNotNull { optionsArr.optJSONObject(it) }
+                    val attemptsLeft = (MAX_ATTEMPTS - localAttemptsUsed).coerceIn(0, MAX_ATTEMPTS)
+                    val isTrapTag = scenTrapTag.contains("trap", true) ||
+                        scenTrapTag.contains("fomo", true) ||
+                        scenTrapTag.contains("panic", true)
+                    val trapTagColor = if (isTrapTag) colors.red else indigoAccent
 
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(22.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                                containerColor = indigoAccent.copy(alpha = 0.09f),
                             ),
+                            border = BorderStroke(1.dp, indigoAccent.copy(alpha = 0.28f)),
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                // Top bar: Trap Tag + Attempt Dots
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    StatusPill(scenTag.replaceFirstChar { it.uppercase() }, MaterialTheme.colorScheme.primary)
-                                    if (gameBusy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(scenEmoji, fontSize = 22.sp)
+                                        StatusPill(scenTrapTag, trapTagColor)
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (gameBusy) {
+                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = indigoAccent)
+                                        }
+                                        Text(
+                                            "Attempts:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            for (dot in 0 until MAX_ATTEMPTS) {
+                                                val filled = dot < attemptsLeft
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(9.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (filled) indigoAccent
+                                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                                        ),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+
                                 Text(scenTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                if (scenPrompt.isNotBlank()) {
-                                    Text(scenPrompt, style = MaterialTheme.typography.bodyMedium)
+                                if (scenSituation.isNotBlank()) {
+                                    Text(scenSituation, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                if (scenQuestion.isNotBlank() && scenQuestion != scenSituation) {
+                                    Text(
+                                        scenQuestion,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = indigoAccent,
+                                    )
                                 }
 
+                                // Amber Retry Card (Attempt 1 wrong) — NEVER shows correct answer!
+                                if (localRoundStatus == "retry" && !localRoundResolved) {
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = colors.amber.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, colors.amber.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                "Try Again — 1 Attempt Left!",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.amber,
+                                            )
+                                            if (localRoastMessage.isNotBlank()) {
+                                                Text(
+                                                    localRoastMessage,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                            if (localHintMessage.isNotBlank()) {
+                                                Text(
+                                                    "Hint: $localHintMessage",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.amber,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Options List with Eliminated dimming & Resolved green highlight
                                 if (optionsList.isNotEmpty()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         optionsList.forEach { opt ->
                                             val optId = opt.optString("id").ifBlank { opt.optString("optionId") }
+                                            val optIdLow = optId.lowercase()
                                             val optLabel = opt.optString("label")
                                                 .ifBlank { opt.optString("text") }
                                                 .ifBlank { opt.optString("title") }
+                                            val isEliminated = localEliminatedIds.contains(optIdLow)
+                                            val isCorrectOption = localRoundResolved && localCorrectOptionId.isNotBlank() && optIdLow == localCorrectOptionId
+                                            val optionEnabled = !gameBusy && !isEliminated && !localRoundResolved
+
+                                            val optBg = when {
+                                                isCorrectOption -> colors.green.copy(alpha = 0.16f)
+                                                isEliminated -> colors.red.copy(alpha = 0.08f)
+                                                else -> MaterialTheme.colorScheme.surface
+                                            }
+                                            val optBorder = when {
+                                                isCorrectOption -> BorderStroke(1.5.dp, colors.green.copy(alpha = 0.7f))
+                                                isEliminated -> BorderStroke(1.dp, colors.red.copy(alpha = 0.25f))
+                                                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            }
+
                                             if (optLabel.isNotBlank()) {
                                                 Surface(
                                                     onClick = {
-                                                        if (!gameBusy) {
+                                                        if (optionEnabled) {
                                                             gameBusy = true
                                                             gameError = ""
                                                             onAnswerGame(optId, optLabel) { ok, res, err ->
                                                                 gameBusy = false
                                                                 if (ok) {
-                                                                    val consequence = GameConsequence(
-                                                                        userMove = optLabel,
-                                                                        verdict = res.optString("verdict").ifBlank { "LOGGED" },
-                                                                        scoreDelta = res.optInt("scoreDelta", 0),
-                                                                        reply = res.optString("reply"),
-                                                                        followUpQuestion = res.optString("followUpQuestion"),
-                                                                        recommendation = parseGameRecommendation(res.optJSONObject("recommendation")),
-                                                                    )
-                                                                    localGameTurns = listOf(consequence) + localGameTurns
-                                                                    val nextScen = res.optJSONObject("scenario")
-                                                                    if (nextScen != null) localGameScenario = nextScen
+                                                                    handleAnswerResult(optLabel, optId, res)
                                                                 } else {
                                                                     gameError = err.ifBlank { "Could not submit answer" }
                                                                 }
                                                             }
                                                         }
                                                     },
-                                                    enabled = !gameBusy,
+                                                    enabled = optionEnabled,
                                                     shape = RoundedCornerShape(14.dp),
-                                                    color = MaterialTheme.colorScheme.surface,
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                    modifier = Modifier.fillMaxWidth(),
+                                                    color = optBg,
+                                                    border = optBorder,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .alpha(if (isEliminated && !isCorrectOption) 0.52f else 1f),
                                                 ) {
-                                                    Text(
-                                                        optLabel,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.Medium,
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                    )
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                    ) {
+                                                        Text(
+                                                            optLabel,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = if (isCorrectOption) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (isCorrectOption) colors.green else MaterialTheme.colorScheme.onSurface,
+                                                            modifier = Modifier.weight(1f),
+                                                        )
+                                                        if (isCorrectOption) {
+                                                            Icon(
+                                                                Icons.Rounded.CheckCircle,
+                                                                contentDescription = "Correct",
+                                                                tint = colors.green,
+                                                                modifier = Modifier.size(18.dp),
+                                                            )
+                                                        } else if (isEliminated) {
+                                                            Icon(
+                                                                Icons.Rounded.Close,
+                                                                contentDescription = "Eliminated",
+                                                                tint = colors.red.copy(alpha = 0.7f),
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
 
-                                // Free-text input: "Your move & why?"
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = gameInputText,
-                                        onValueChange = { gameInputText = it },
-                                        placeholder = { Text("Your move & why?", maxLines = 1) },
-                                        singleLine = true,
-                                        enabled = !gameBusy,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    FilledTonalButton(
+                                // Resolved Punchline + Explanation + Next Question Button
+                                if (localRoundResolved) {
+                                    val latestTurn = localGameTurns.firstOrNull()
+                                    val verdictLower = latestTurn?.verdict?.lowercase().orEmpty()
+                                    val isWin = verdictLower in listOf("sharp", "solid", "win", "correct", "great", "disciplined") || (latestTurn?.scoreDelta ?: 0) > 0
+                                    val resColor = if (isWin) colors.green else colors.red
+
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = resColor.copy(alpha = 0.13f),
+                                        border = BorderStroke(1.dp, resColor.copy(alpha = 0.4f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                StatusPill((latestTurn?.verdict ?: if (isWin) "SHARP" else "TRAP").uppercase(), resColor)
+                                                val delta = latestTurn?.scoreDelta ?: 0
+                                                Text(
+                                                    "${if (delta >= 0) "+" else ""}$delta pts",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = resColor,
+                                                )
+                                            }
+                                            if (!latestTurn?.punchline.isNullOrBlank()) {
+                                                Text(
+                                                    latestTurn!!.punchline,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                            if (!latestTurn?.reply.isNullOrBlank()) {
+                                                Text(
+                                                    latestTurn!!.reply,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Button(
                                         onClick = {
-                                            val moveText = gameInputText.trim()
-                                            if (moveText.isNotBlank() && !gameBusy) {
-                                                gameBusy = true
-                                                gameError = ""
-                                                onAnswerGame("", moveText) { ok, res, err ->
-                                                    gameBusy = false
-                                                    if (ok) {
-                                                        gameInputText = ""
-                                                        val consequence = GameConsequence(
-                                                            userMove = moveText,
-                                                            verdict = res.optString("verdict").ifBlank { "LOGGED" },
-                                                            scoreDelta = res.optInt("scoreDelta", 0),
-                                                            reply = res.optString("reply"),
-                                                            followUpQuestion = res.optString("followUpQuestion"),
-                                                            recommendation = parseGameRecommendation(res.optJSONObject("recommendation")),
-                                                        )
-                                                        localGameTurns = listOf(consequence) + localGameTurns
-                                                        val nextScen = res.optJSONObject("scenario")
-                                                        if (nextScen != null) localGameScenario = nextScen
-                                                    } else {
-                                                        gameError = err.ifBlank { "Could not submit move" }
-                                                    }
-                                                }
+                                            if (sessionRounds.size >= sessionTotal) {
+                                                localSessionComplete = true
+                                            } else {
+                                                triggerStartGame(newSession = false)
                                             }
                                         },
-                                        enabled = !gameBusy && gameInputText.isNotBlank(),
+                                        enabled = !gameBusy,
                                         shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
                                     ) {
-                                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send move", modifier = Modifier.size(18.dp))
+                                        Text(
+                                            if (sessionRounds.size >= sessionTotal) "View Mission Scorecard →" else "Next Question →",
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                } else {
+                                    // Free-text reasoning input while round is still active
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedTextField(
+                                            value = gameInputText,
+                                            onValueChange = { gameInputText = it },
+                                            placeholder = { Text("Your move & why?", maxLines = 1) },
+                                            singleLine = true,
+                                            enabled = !gameBusy,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val moveText = gameInputText.trim()
+                                                if (moveText.isNotBlank() && !gameBusy) {
+                                                    gameBusy = true
+                                                    gameError = ""
+                                                    onAnswerGame("", moveText) { ok, res, err ->
+                                                        gameBusy = false
+                                                        if (ok) {
+                                                            gameInputText = ""
+                                                            handleAnswerResult(moveText, "", res)
+                                                        } else {
+                                                            gameError = err.ifBlank { "Could not submit move" }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            enabled = !gameBusy && gameInputText.isNotBlank(),
+                                            shape = RoundedCornerShape(14.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send move", modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
                             }
@@ -541,19 +1275,29 @@ fun PlaygroundTab(
                     }
                 }
 
-                // Consequence Feed (newest first)
-                items(localGameTurns.size) { idx ->
-                    val turn = localGameTurns[idx]
+                // Consequence Feed (newest first, collapsed lightly when current round already displays top one)
+                val historyTurns = if (localRoundResolved && localGameTurns.isNotEmpty() && !sessionComplete) {
+                    localGameTurns.drop(1)
+                } else {
+                    localGameTurns
+                }
+                items(historyTurns.size) { idx ->
+                    val turn = historyTurns[idx]
                     val verdictColor = when (turn.verdict.lowercase()) {
-                        "smart", "great", "solid", "win", "correct", "disciplined" -> colors.green
+                        "smart", "great", "solid", "win", "correct", "disciplined", "sharp" -> colors.green
                         "risky", "bad", "poor", "mistake", "trap" -> colors.red
                         else -> colors.amber
                     }
-                    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = verdictColor.copy(alpha = 0.08f)),
+                        border = BorderStroke(1.dp, verdictColor.copy(alpha = 0.24f)),
+                    ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
                             ) {
                                 Text(
                                     "You: ${turn.userMove}",
@@ -629,6 +1373,7 @@ fun PlaygroundTab(
                                         Button(
                                             onClick = {
                                                 prefillHint = rec
+                                                missionSecondaryHint = null
                                                 searchQuery = rec.symbol
                                                 newOrderMode = when (rec.mode) {
                                                     "intraday", "lumpsum", "delivery" -> rec.mode
@@ -650,497 +1395,581 @@ fun PlaygroundTab(
                     }
                 }
             } else {
-            // Optional Simulator prefill banner from Arena Game
-            prefillHint?.let { rec ->
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = colors.purple.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, colors.purple.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                // Optional Simulator prefill banner from Arena Game / Mission Complete
+                prefillHint?.let { rec ->
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.purple.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, colors.purple.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Game Pick: ${rec.symbol} (${rec.mode})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.purple,
-                                )
-                                Text(
-                                    buildString {
-                                        if (rec.suggestedAmount > 0.0) append("Suggested ${formatInr(rec.suggestedAmount, 0)}")
-                                        else if (rec.suggestedQty > 0.0) append("Suggested ${rec.suggestedQty.toInt().coerceAtLeast(1)} qty")
-                                        else append("Pre-filled in search below")
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { prefillHint = null }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss hint", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 1. Clean Summary Strip with Editable Capital
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                IconBadge(Icons.Rounded.SportsEsports, colors.purple)
-                                Column {
-                                    Text("Playground (Dummy ₹)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("Capital: ${formatInr(startingCash, 0)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { showEditCapital = true }) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Edit")
-                                }
-                                IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh prices", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            MetricCell("Cash Left", formatInr(cash, 0), modifier = Modifier.weight(1f))
-                            MetricCell("Invested", formatInr(invested, 0), modifier = Modifier.weight(1f))
-                            MetricCell(
-                                "P&L",
-                                "${if (totalPnl >= 0) "+" else ""}${formatInr(totalPnl, 0)}",
-                                valueColor = pnlColor,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Total: ${formatInr(totalVal, 0)} (${if (totalRetPct >= 0) "+" else ""}%.2f%%)".format(totalRetPct),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            FilledTonalButton(
-                                onClick = {
-                                    onCopyPrompt("Playground Prompt", askAiPrompt)
-                                    showAskAi = !showAskAi
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Ask AI", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        AnimatedVisibility(visible = showAskAi) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    "Prompt copied! Open your AI app to review or trade via Playground MCP:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(
-                                        "Gemini" to "https://gemini.google.com/app",
-                                        "Claude" to "https://claude.ai/new",
-                                        "ChatGPT" to "https://chatgpt.com/",
-                                    ).forEach { (label, url) ->
-                                        FilterChip(
-                                            selected = false,
-                                            onClick = {
-                                                onCopyPrompt("Playground Prompt", askAiPrompt)
-                                                onOpenUrl(url)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Mission Pick: ${rec.symbol} (${rec.mode})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.purple,
+                                        )
+                                        Text(
+                                            buildString {
+                                                if (rec.suggestedAmount > 0.0) append("Suggested ${formatInr(rec.suggestedAmount, 0)}")
+                                                else if (rec.suggestedQty > 0.0) append("Suggested ${rec.suggestedQty.toInt().coerceAtLeast(1)} qty")
+                                                else append("Pre-filled in search below")
                                             },
-                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                                            leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (statusMsg.isNotBlank()) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = (if (statusIsError) colors.red else colors.green).copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = if (statusIsError) colors.red else colors.green, modifier = Modifier.padding(10.dp))
-                    }
-                }
-            }
-
-            // 2. Search Bar to Add Stocks, ETFs, or Mutual Funds
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search stock, ETF or mutual fund…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (isSearching) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            else if (searchQuery.isNotBlank()) IconButton(onClick = { searchQuery = ""; searchResults = emptyList() }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") }
-                        },
-                        singleLine = true,
-                        maxLines = 1,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    AnimatedVisibility(visible = searchQuery.trim().length >= 2 && (searchResults.isNotEmpty() || (!isSearching && searchDoneFor == searchQuery.trim()))) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (searchResults.isNotEmpty()) {
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("intraday" to "Intraday", "delivery" to "Delivery", "lumpsum" to "Lumpsum ₹1K").forEach { (k, lbl) ->
-                                            FilterChip(selected = newOrderMode == k, onClick = { newOrderMode = k }, label = { Text(lbl, style = MaterialTheme.typography.labelSmall) })
-                                        }
-                                    }
-                                    HorizontalDivider()
-                                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        searchResults.take(8).forEach { r ->
-                                            val rSym = r.optString("symbol")
-                                            val rName = r.optString("name", rSym).ifBlank { rSym }
-                                            val rExch = r.optString("exchange", "NSE")
-                                            val rType = r.optString("assetType", if (rExch.equals("AMFI", true)) "MF" else "EQ").uppercase()
-                                            val rIsMf = rType == "MF" || rExch.equals("AMFI", true)
-                                            val rScheme = r.optString("schemeCode")
-                                            val rHouse = r.optString("fundHouse")
-                                            val rNav = r.optDouble("nav", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
-                                            val rGf = r.optString("googleFinanceUrl").ifBlank {
-                                                if (!rIsMf && rSym.isNotBlank()) "https://www.google.com/finance/quote/$rSym:${if (rExch.equals("BSE", true)) "BOM" else "NSE"}" else ""
-                                            }
-                                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(rName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                        StatusPill(if (rIsMf) "MF" else rType, if (rIsMf) colors.orange else colors.blue)
-                                                        Text(
-                                                            if (rIsMf) (if (rNav != null) "NAV ${formatInr(rNav)}" else "#$rScheme") else rSym,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        )
-                                                    }
-                                                }
-                                                if (rGf.isNotBlank()) {
-                                                    IconButton(onClick = { onOpenUrl(rGf) }, modifier = Modifier.size(32.dp)) {
-                                                        Icon(Icons.Rounded.OpenInNew, contentDescription = "Google Finance", modifier = Modifier.size(16.dp))
-                                                    }
-                                                }
-                                                Button(
-                                                    onClick = {
-                                                        val mode = if (rIsMf) "lumpsum" else newOrderMode
-                                                        val isLump = mode == "lumpsum"
-                                                        isBusy = true
-                                                        statusMsg = ""
-                                                        onTrade(
-                                                            SimOrderRequest(
-                                                                symbol = if (rIsMf && rSym.isBlank()) rScheme else rSym,
-                                                                displayName = rName,
-                                                                exchange = if (rIsMf) "AMFI" else if (rExch in listOf("NSE", "BSE")) rExch else "NSE",
-                                                                assetType = if (rIsMf) "MF" else if (rType == "ETF") "ETF" else "EQ",
-                                                                orderMode = mode,
-                                                                side = "buy",
-                                                                quantity = if (isLump) 0.0 else 1.0,
-                                                                amount = if (isLump) 1000.0 else 0.0,
-                                                                price = rNav ?: 0.0,
-                                                                schemeCode = rScheme,
-                                                                fundHouse = rHouse,
-                                                            ),
-                                                        ) { ok, msg ->
-                                                            isBusy = false
-                                                            statusIsError = !ok
-                                                            statusMsg = msg
-                                                            if (ok) {
-                                                                searchQuery = ""
-                                                                searchResults = emptyList()
-                                                            }
-                                                        }
-                                                    },
-                                                    enabled = !isBusy,
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                ) { Text(if (rIsMf || newOrderMode == "lumpsum") "+ ₹1K" else "+ Buy 1", style = MaterialTheme.typography.labelMedium) }
-                                            }
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                                        }
-                                    }
-                                } else {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("No match for \"${searchQuery.trim()}\".", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        TextButton(onClick = { onOpenUrl("https://www.google.com/finance/quote/${searchQuery.trim().uppercase()}:NSE") }) { Text("Google Finance") }
+                                    IconButton(
+                                        onClick = { prefillHint = null; missionSecondaryHint = null },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss hint", modifier = Modifier.size(16.dp))
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2b. Background Live Agent Recommendations Strip
-            if (agentSuggestions.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Agent Recommendations",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            agentSuggestions.take(6).forEach { sug ->
-                                val symHint = sug.relatedSymbols.firstOrNull().orEmpty()
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-                                    modifier = Modifier.width(210.dp).clickable {
-                                        if (symHint.isNotBlank()) searchQuery = symHint
-                                    },
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            StatusPill(sug.categoryLabel.ifBlank { "Idea" }, colors.purple)
-                                            if (symHint.isNotBlank()) {
-                                                Text(symHint, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.blue)
-                                            }
-                                        }
-                                        Text(sug.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(sug.summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2c. Category Filter Chips
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(
-                        "all" to "All",
-                        "eq" to "Stocks",
-                        "mf" to "Mutual Funds",
-                        "etf" to "ETFs",
-                        "intraday" to "Intraday",
-                        "delivery" to "Delivery",
-                    ).forEach { (key, label) ->
-                        FilterChip(
-                            selected = categoryFilter == key,
-                            onClick = { categoryFilter = key },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                        )
-                    }
-                }
-            }
-
-            // 3. Simple Tabular Positions List with inline ( - ) and ( + ) buttons!
-            item {
-                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Table Header
-                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Stock / Fund", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1.45f))
-                            Text("Qty (- / +)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1.2f))
-                            Text("Invested", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
-                            Text("P&L", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
-                        }
-                        HorizontalDivider()
-
-                        if (filteredPositions.isEmpty()) {
-                            Text(
-                                if (allPositions.isEmpty()) "Search any stock, ETF, or mutual fund above to start practicing. Use - and + to buy/sell instantly."
-                                else "No positions in this category yet.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp),
-                            )
-                        } else {
-                            filteredPositions.forEach { p ->
-                                val pSym = p.optString("symbol")
-                                val pMode = p.optString("orderMode", "delivery")
-                                val pKey = "${pSym}_$pMode"
-                                val isExp = expandedKey == pKey
-                                val pType = p.optString("assetType", "EQ").uppercase()
-                                val pIsMf = pType == "MF" || pSym.uppercase().startsWith("INF")
-                                val pName = p.optString("displayName").ifBlank { pSym }
-                                val pQty = p.optDouble("quantity", 0.0)
-                                val pAvg = p.optDouble("avgPrice", 0.0)
-                                val pCur = p.optDouble("lastPrice", pAvg)
-                                val pInv = p.optDouble("invested", pQty * pAvg)
-                                val pVal = p.optDouble("currentValue", pQty * pCur)
-                                val pPnl = p.optDouble("pnl", pVal - pInv)
-                                val pPnlPct = p.optDouble("pnlPct", if (pInv > 0) (pPnl / pInv) * 100.0 else 0.0)
-                                val rowColor = if (pPnl >= 0.0) colors.green else colors.red
-                                val pExch = p.optString("exchange", if (pIsMf) "AMFI" else "NSE")
-                                val schemeCodeP = p.optString("schemeCode")
-                                val fundHouseP = p.optString("fundHouse")
-                                val navDateP = p.optString("navDate")
-                                val closes = p.optJSONArray("recentCloses").toDoubleList()
-                                val prevClose = p.optDouble("prevClose", Double.NaN).takeIf { !it.isNaN() }
-                                val dayOpen = p.optDouble("dayOpen", Double.NaN).takeIf { !it.isNaN() }
-                                val dayHigh = p.optDouble("dayHigh", Double.NaN).takeIf { !it.isNaN() }
-                                val dayLow = p.optDouble("dayLow", Double.NaN).takeIf { !it.isNaN() }
-                                val gfUrl = p.optString("googleFinanceUrl").ifBlank {
-                                    if (!pIsMf && pSym.isNotBlank()) "https://www.google.com/finance/quote/$pSym:${if (pExch.equals("BSE", true)) "BOM" else "NSE"}" else ""
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                missionSecondaryHint?.let { sec ->
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { expandedKey = if (isExp) null else pKey }.padding(vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Column(modifier = Modifier.weight(1.45f).padding(end = 4.dp)) {
-                                            Text(pName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(
-                                                "${pMode.replaceFirstChar { it.uppercase() }} • ${formatInr(pCur)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        // Crisp (-) Qty (+) buttons
-                                        Row(
-                                            modifier = Modifier.weight(1.2f),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.red.copy(alpha = 0.14f))
-                                                    .clickable(enabled = !isBusy) {
-                                                        val sellStep = if (pQty < 1.0) pQty else 1.0
-                                                        isBusy = true
-                                                        onTrade(SimOrderRequest(pSym, pName, pExch, pType, pMode, "sell", sellStep, 0.0, pCur, schemeCodeP, fundHouseP)) { ok, msg ->
-                                                            isBusy = false
-                                                            statusIsError = !ok
-                                                            statusMsg = msg
-                                                        }
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) { Icon(Icons.Rounded.Remove, contentDescription = "Sell 1", tint = colors.red, modifier = Modifier.size(16.dp)) }
-
-                                            Text(
-                                                "%.1f".format(pQty).trimEnd('0').trimEnd('.'),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp),
-                                            )
-
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.green.copy(alpha = 0.14f))
-                                                    .clickable(enabled = !isBusy) {
-                                                        val isLump = pIsMf || pMode == "lumpsum"
-                                                        isBusy = true
-                                                        onTrade(SimOrderRequest(pSym, pName, pExch, pType, pMode, "buy", if (isLump) 0.0 else 1.0, if (isLump) 1000.0 else 0.0, pCur, schemeCodeP, fundHouseP)) { ok, msg ->
-                                                            isBusy = false
-                                                            statusIsError = !ok
-                                                            statusMsg = msg
-                                                        }
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) { Icon(Icons.Rounded.Add, contentDescription = "Buy 1", tint = colors.green, modifier = Modifier.size(16.dp)) }
-                                        }
                                         Text(
-                                            formatInr(pInv, 0),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.End,
-                                            modifier = Modifier.weight(0.95f),
+                                            "Hedge/Fund Pick: ${sec.symbol} (${sec.assetType})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
-                                        Column(modifier = Modifier.weight(0.85f), horizontalAlignment = Alignment.End) {
-                                            Text("${if (pPnl >= 0) "+" else ""}${formatInr(pPnl, 0)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = rowColor)
-                                            Text("${if (pPnlPct >= 0) "+" else ""}%.1f%%".format(pPnlPct), style = MaterialTheme.typography.labelSmall, color = rowColor)
+                                        TextButton(
+                                            onClick = {
+                                                prefillHint = sec
+                                                missionSecondaryHint = rec
+                                                searchQuery = sec.symbol
+                                                newOrderMode = when (sec.mode) {
+                                                    "intraday", "lumpsum", "delivery" -> sec.mode
+                                                    else -> "delivery"
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) {
+                                            Text("Switch to ${sec.symbol}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
 
-                                    // Expandable graph + real market stats
-                                    AnimatedVisibility(visible = isExp) {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Text(if (pIsMf) "30-Day NAV Trend" else "1-Month Price Trend", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            SparklineChart(points = closes, lineColor = rowColor, referenceValue = pAvg.takeIf { it > 0 } ?: prevClose)
-                                            if (!pIsMf && (prevClose != null || dayOpen != null || dayHigh != null || dayLow != null)) {
-                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    MetricCell("Prev Close", prevClose?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
-                                                    MetricCell("Open", dayOpen?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
-                                                    MetricCell("H / L", "${dayHigh?.let { formatInr(it, 0) } ?: "—"} / ${dayLow?.let { formatInr(it, 0) } ?: "—"}", modifier = Modifier.weight(1f))
+                // 1. Distinct Teal-Indigo Summary Strip with Editable Capital
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = tealAccent.copy(alpha = 0.11f)),
+                        border = BorderStroke(1.dp, tealAccent.copy(alpha = 0.28f)),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    IconBadge(Icons.Rounded.SportsEsports, tealAccent)
+                                    Column {
+                                        Text("Playground (Dummy ₹)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text("Capital: ${formatInr(startingCash, 0)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { showEditCapital = true }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("Edit")
+                                    }
+                                    IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh prices", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = tealAccent.copy(alpha = 0.2f))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                MetricCell("Cash Left", formatInr(cash, 0), modifier = Modifier.weight(1f))
+                                MetricCell("Invested", formatInr(invested, 0), modifier = Modifier.weight(1f))
+                                MetricCell(
+                                    "P&L",
+                                    "${if (totalPnl >= 0) "+" else ""}${formatInr(totalPnl, 0)}",
+                                    valueColor = pnlColor,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Total: ${formatInr(totalVal, 0)} (${if (totalRetPct >= 0) "+" else ""}%.2f%%)".format(totalRetPct),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        onCopyPrompt("Playground Prompt", askAiPrompt)
+                                        showAskAi = !showAskAi
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Ask AI", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            AnimatedVisibility(visible = showAskAi) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "Prompt copied! Open your AI app to review or trade via Playground MCP:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(
+                                            "Gemini" to "https://gemini.google.com/app",
+                                            "Claude" to "https://claude.ai/new",
+                                            "ChatGPT" to "https://chatgpt.com/",
+                                        ).forEach { (label, url) ->
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = {
+                                                    onCopyPrompt("Playground Prompt", askAiPrompt)
+                                                    onOpenUrl(url)
+                                                },
+                                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                                leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (statusMsg.isNotBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = (if (statusIsError) colors.red else colors.green).copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(statusMsg, style = MaterialTheme.typography.bodySmall, color = if (statusIsError) colors.red else colors.green, modifier = Modifier.padding(10.dp))
+                        }
+                    }
+                }
+
+                // 2. Search Bar to Add Stocks, ETFs, or Mutual Funds
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search stock, ETF or mutual fund…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (isSearching) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                else if (searchQuery.isNotBlank()) IconButton(onClick = { searchQuery = ""; searchResults = emptyList() }) { Icon(Icons.Rounded.Close, contentDescription = "Clear") }
+                            },
+                            singleLine = true,
+                            maxLines = 1,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        AnimatedVisibility(visible = searchQuery.trim().length >= 2 && (searchResults.isNotEmpty() || (!isSearching && searchDoneFor == searchQuery.trim()))) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (searchResults.isNotEmpty()) {
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            listOf(
+                                                Triple("intraday", "Intraday", colors.purple),
+                                                Triple("delivery", "Delivery", colors.blue),
+                                                Triple("lumpsum", "Lumpsum ₹1K", colors.amber),
+                                            ).forEach { (k, lbl, chipColor) ->
+                                                FilterChip(
+                                                    selected = newOrderMode == k,
+                                                    onClick = { newOrderMode = k },
+                                                    label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = chipColor.copy(alpha = 0.16f),
+                                                        selectedLabelColor = chipColor,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider()
+                                        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            searchResults.take(8).forEach { r ->
+                                                val rSym = r.optString("symbol")
+                                                val rName = r.optString("name", rSym).ifBlank { rSym }
+                                                val rExch = r.optString("exchange", "NSE")
+                                                val rType = r.optString("assetType", if (rExch.equals("AMFI", true)) "MF" else "EQ").uppercase()
+                                                val rIsMf = rType == "MF" || rExch.equals("AMFI", true)
+                                                val rIsEtf = rType == "ETF"
+                                                val rChipColor = when {
+                                                    rIsMf -> colors.amber
+                                                    rIsEtf -> tealAccent
+                                                    else -> colors.blue
                                                 }
-                                            } else if (pIsMf) {
-                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    MetricCell("Fund House", fundHouseP.ifBlank { "—" }, modifier = Modifier.weight(1f))
-                                                    MetricCell("NAV Date", navDateP.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                                val rScheme = r.optString("schemeCode")
+                                                val rHouse = r.optString("fundHouse")
+                                                val rNav = r.optDouble("nav", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
+                                                val rGf = r.optString("googleFinanceUrl").ifBlank {
+                                                    if (!rIsMf && rSym.isNotBlank()) "https://www.google.com/finance/quote/$rSym:${if (rExch.equals("BSE", true)) "BOM" else "NSE"}" else ""
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(rName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                            StatusPill(if (rIsMf) "MF" else rType, rChipColor)
+                                                            Text(
+                                                                if (rIsMf) (if (rNav != null) "NAV ${formatInr(rNav)}" else "#$rScheme") else rSym,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
+                                                    if (rGf.isNotBlank()) {
+                                                        IconButton(onClick = { onOpenUrl(rGf) }, modifier = Modifier.size(32.dp)) {
+                                                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Google Finance", modifier = Modifier.size(16.dp))
+                                                        }
+                                                    }
+                                                    Button(
+                                                        onClick = {
+                                                            val mode = if (rIsMf) "lumpsum" else newOrderMode
+                                                            val isLump = mode == "lumpsum"
+                                                            isBusy = true
+                                                            statusMsg = ""
+                                                            onTrade(
+                                                                SimOrderRequest(
+                                                                    symbol = if (rIsMf && rSym.isBlank()) rScheme else rSym,
+                                                                    displayName = rName,
+                                                                    exchange = if (rIsMf) "AMFI" else if (rExch in listOf("NSE", "BSE")) rExch else "NSE",
+                                                                    assetType = if (rIsMf) "MF" else if (rType == "ETF") "ETF" else "EQ",
+                                                                    orderMode = mode,
+                                                                    side = "buy",
+                                                                    quantity = if (isLump) 0.0 else 1.0,
+                                                                    amount = if (isLump) 1000.0 else 0.0,
+                                                                    price = rNav ?: 0.0,
+                                                                    schemeCode = rScheme,
+                                                                    fundHouse = rHouse,
+                                                                ),
+                                                            ) { ok, msg ->
+                                                                isBusy = false
+                                                                statusIsError = !ok
+                                                                statusMsg = msg
+                                                                if (ok) {
+                                                                    searchQuery = ""
+                                                                    searchResults = emptyList()
+                                                                }
+                                                            }
+                                                        },
+                                                        enabled = !isBusy,
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    ) { Text(if (rIsMf || newOrderMode == "lumpsum") "+ ₹1K" else "+ Buy 1", style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                            }
+                                        }
+                                    } else {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text("No match for \"${searchQuery.trim()}\".", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            TextButton(onClick = { onOpenUrl("https://www.google.com/finance/quote/${searchQuery.trim().uppercase()}:NSE") }) { Text("Google Finance") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2b. Background Live Agent Recommendations Strip
+                if (agentSuggestions.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Agent Recommendations",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                agentSuggestions.take(6).forEach { sug ->
+                                    val symHint = sug.relatedSymbols.firstOrNull().orEmpty()
+                                    Card(
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = colors.purple.copy(alpha = 0.10f)),
+                                        border = BorderStroke(1.dp, colors.purple.copy(alpha = 0.24f)),
+                                        modifier = Modifier.width(210.dp).clickable {
+                                            if (symHint.isNotBlank()) searchQuery = symHint
+                                        },
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                StatusPill(sug.categoryLabel.ifBlank { "Idea" }, colors.purple)
+                                                if (symHint.isNotBlank()) {
+                                                    Text(symHint, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.blue)
                                                 }
                                             }
-                                            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
-                                                if (gfUrl.isNotBlank()) {
-                                                    TextButton(onClick = { onOpenUrl(gfUrl) }) {
-                                                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                        Spacer(Modifier.width(4.dp))
-                                                        Text("Google Finance")
+                                            Text(sug.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(sug.summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2c. Colored Asset-Type Category Filter Chips (EQ blue, ETF teal, MF amber, Intraday purple)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            Triple("all", "All", indigoAccent),
+                            Triple("eq", "Stocks", colors.blue),
+                            Triple("mf", "Mutual Funds", colors.amber),
+                            Triple("etf", "ETFs", tealAccent),
+                            Triple("intraday", "Intraday", colors.purple),
+                            Triple("delivery", "Delivery", colors.blue),
+                        ).forEach { (key, label, chipColor) ->
+                            FilterChip(
+                                selected = categoryFilter == key,
+                                onClick = { categoryFilter = key },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = chipColor.copy(alpha = 0.16f),
+                                    selectedLabelColor = chipColor,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                // 3. Simple Tabular Positions List with inline ( - ) and ( + ) buttons!
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Table Header
+                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Stock / Fund", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1.45f))
+                                Text("Qty (- / +)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1.2f))
+                                Text("Invested", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+                                Text("P&L", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.weight(0.85f))
+                            }
+                            HorizontalDivider()
+
+                            if (filteredPositions.isEmpty()) {
+                                Text(
+                                    if (allPositions.isEmpty()) "Search any stock, ETF, or mutual fund above to start practicing. Use - and + to buy/sell instantly."
+                                    else "No positions in this category yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp),
+                                )
+                            } else {
+                                filteredPositions.forEach { p ->
+                                    val pSym = p.optString("symbol")
+                                    val pMode = p.optString("orderMode", "delivery")
+                                    val pKey = "${pSym}_$pMode"
+                                    val isExp = expandedKey == pKey
+                                    val pType = p.optString("assetType", "EQ").uppercase()
+                                    val pIsMf = pType == "MF" || pSym.uppercase().startsWith("INF")
+                                    val pIsEtf = pType == "ETF"
+                                    val pChipColor = when {
+                                        pIsMf -> colors.amber
+                                        pIsEtf -> tealAccent
+                                        pMode.equals("intraday", true) -> colors.purple
+                                        else -> colors.blue
+                                    }
+                                    val pName = p.optString("displayName").ifBlank { pSym }
+                                    val pQty = p.optDouble("quantity", 0.0)
+                                    val pAvg = p.optDouble("avgPrice", 0.0)
+                                    val pCur = p.optDouble("lastPrice", pAvg)
+                                    val pInv = p.optDouble("invested", pQty * pAvg)
+                                    val pVal = p.optDouble("currentValue", pQty * pCur)
+                                    val pPnl = p.optDouble("pnl", pVal - pInv)
+                                    val pPnlPct = p.optDouble("pnlPct", if (pInv > 0) (pPnl / pInv) * 100.0 else 0.0)
+                                    val rowColor = if (pPnl >= 0.0) colors.green else colors.red
+                                    val pExch = p.optString("exchange", if (pIsMf) "AMFI" else "NSE")
+                                    val schemeCodeP = p.optString("schemeCode")
+                                    val fundHouseP = p.optString("fundHouse")
+                                    val navDateP = p.optString("navDate")
+                                    val closes = p.optJSONArray("recentCloses").toDoubleList()
+                                    val prevClose = p.optDouble("prevClose", Double.NaN).takeIf { !it.isNaN() }
+                                    val dayOpen = p.optDouble("dayOpen", Double.NaN).takeIf { !it.isNaN() }
+                                    val dayHigh = p.optDouble("dayHigh", Double.NaN).takeIf { !it.isNaN() }
+                                    val dayLow = p.optDouble("dayLow", Double.NaN).takeIf { !it.isNaN() }
+                                    val gfUrl = p.optString("googleFinanceUrl").ifBlank {
+                                        if (!pIsMf && pSym.isNotBlank()) "https://www.google.com/finance/quote/$pSym:${if (pExch.equals("BSE", true)) "BOM" else "NSE"}" else ""
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().clickable { expandedKey = if (isExp) null else pKey }.padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1.45f).padding(end = 4.dp)) {
+                                                Text(pName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = pChipColor.copy(alpha = 0.14f),
+                                                    ) {
+                                                        Text(
+                                                            if (pMode.equals("intraday", true)) "INT" else if (pIsMf) "MF" else if (pIsEtf) "ETF" else "EQ",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = pChipColor,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        )
+                                                    }
+                                                    Text(
+                                                        formatInr(pCur),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                            // Crisp (-) Qty (+) buttons
+                                            Row(
+                                                modifier = Modifier.weight(1.2f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.red.copy(alpha = 0.14f))
+                                                        .clickable(enabled = !isBusy) {
+                                                            val sellStep = if (pQty < 1.0) pQty else 1.0
+                                                            isBusy = true
+                                                            onTrade(SimOrderRequest(pSym, pName, pExch, pType, pMode, "sell", sellStep, 0.0, pCur, schemeCodeP, fundHouseP)) { ok, msg ->
+                                                                isBusy = false
+                                                                statusIsError = !ok
+                                                                statusMsg = msg
+                                                            }
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) { Icon(Icons.Rounded.Remove, contentDescription = "Sell 1", tint = colors.red, modifier = Modifier.size(16.dp)) }
+
+                                                Text(
+                                                    "%.1f".format(pQty).trimEnd('0').trimEnd('.'),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp),
+                                                )
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.green.copy(alpha = 0.14f))
+                                                        .clickable(enabled = !isBusy) {
+                                                            val isLump = pIsMf || pMode == "lumpsum"
+                                                            isBusy = true
+                                                            onTrade(SimOrderRequest(pSym, pName, pExch, pType, pMode, "buy", if (isLump) 0.0 else 1.0, if (isLump) 1000.0 else 0.0, pCur, schemeCodeP, fundHouseP)) { ok, msg ->
+                                                                isBusy = false
+                                                                statusIsError = !ok
+                                                                statusMsg = msg
+                                                            }
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) { Icon(Icons.Rounded.Add, contentDescription = "Buy 1", tint = colors.green, modifier = Modifier.size(16.dp)) }
+                                            }
+                                            Text(
+                                                formatInr(pInv, 0),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(0.95f),
+                                            )
+                                            Column(modifier = Modifier.weight(0.85f), horizontalAlignment = Alignment.End) {
+                                                Text("${if (pPnl >= 0) "+" else ""}${formatInr(pPnl, 0)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = rowColor)
+                                                Text("${if (pPnlPct >= 0) "+" else ""}%.1f%%".format(pPnlPct), style = MaterialTheme.typography.labelSmall, color = rowColor)
+                                            }
+                                        }
+
+                                        // Expandable graph + real market stats
+                                        AnimatedVisibility(visible = isExp) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(if (pIsMf) "30-Day NAV Trend" else "1-Month Price Trend", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                SparklineChart(points = closes, lineColor = rowColor, referenceValue = pAvg.takeIf { it > 0 } ?: prevClose)
+                                                if (!pIsMf && (prevClose != null || dayOpen != null || dayHigh != null || dayLow != null)) {
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        MetricCell("Prev Close", prevClose?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                                        MetricCell("Open", dayOpen?.let { formatInr(it) } ?: "—", modifier = Modifier.weight(1f))
+                                                        MetricCell("H / L", "${dayHigh?.let { formatInr(it, 0) } ?: "—"} / ${dayLow?.let { formatInr(it, 0) } ?: "—"}", modifier = Modifier.weight(1f))
+                                                    }
+                                                } else if (pIsMf) {
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        MetricCell("Fund House", fundHouseP.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                                        MetricCell("NAV Date", navDateP.ifBlank { "—" }, modifier = Modifier.weight(1f))
+                                                    }
+                                                }
+                                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
+                                                    if (gfUrl.isNotBlank()) {
+                                                        TextButton(onClick = { onOpenUrl(gfUrl) }) {
+                                                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(Modifier.width(4.dp))
+                                                            Text("Google Finance")
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                     }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 }
                             }
-                        }
 
-                        // Compact Reset Action
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(
-                                onClick = {
-                                    isBusy = true
-                                    onReset(startingCash) { ok, msg ->
-                                        isBusy = false
-                                        statusIsError = !ok
-                                        statusMsg = msg
-                                    }
-                                },
-                                enabled = !isBusy && positionsArr.length() > 0,
-                            ) { Text("Reset Trades", color = colors.red) }
+                            // Compact Reset Action
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(
+                                    onClick = {
+                                        isBusy = true
+                                        onReset(startingCash) { ok, msg ->
+                                            isBusy = false
+                                            statusIsError = !ok
+                                            statusMsg = msg
+                                        }
+                                    },
+                                    enabled = !isBusy && positionsArr.length() > 0,
+                                ) { Text("Reset Trades", color = colors.red) }
+                            }
                         }
                     }
                 }
-            }
             } // end else (Simulator mode)
         }
     }
