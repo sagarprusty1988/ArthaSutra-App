@@ -1587,6 +1587,10 @@ private fun ArthaSutraRoot(
                                 activeProvider = agentHubState.provider,
                                 activeModelId = agentHubState.modelId,
                                 availableModels = agentHubState.models,
+                                runsToday = agentHubState.usage.runsToday,
+                                dailyQuotaLimit = agentHubState.usage.effectiveDailyLimit,
+                                remainingToday = agentHubState.usage.remainingToday,
+                                approvalRequired = agentHubState.usage.approvalRequired,
                                 onConsumeInitialPrompt = { aiChatInitialPrompt = "" },
                                 onSelectModel = { provider, modelId ->
                                     agentHubState = agentHubState.copy(provider = provider, modelId = modelId)
