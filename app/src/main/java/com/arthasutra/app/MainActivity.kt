@@ -36,8 +36,10 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +58,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -333,6 +336,8 @@ private fun ArthaSutraRoot(
     var activeJobId by remember { mutableStateOf("") }
     var isNotifyingResearch by remember { mutableStateOf(false) }
     var kiteConnected by remember { mutableStateOf(false) }
+    var initialStatusLoaded by remember { mutableStateOf(false) }
+    var showAiOnboardingDialog by remember { mutableStateOf(false) }
 
     fun toList(arr: JSONArray?): List<JSONObject> {
         if (arr == null) return emptyList()
@@ -728,12 +733,23 @@ private fun ArthaSutraRoot(
 
     LaunchedEffect(isLoggedIn) {
         if (isLoggedIn) {
+            initialStatusLoaded = false
             loadFromCache(userId)
             // Soft background refresh without blocking cached UI + silent game sync once on load
             scope.launch {
                 refreshAll()
+                initialStatusLoaded = true
                 syncGameProgressSilently()
             }
+        } else {
+            initialStatusLoaded = false
+            showAiOnboardingDialog = false
+        }
+    }
+
+    LaunchedEffect(isLoggedIn, initialStatusLoaded, agentHubState.hasKey) {
+        if (isLoggedIn && initialStatusLoaded && !agentHubState.hasKey && !tokenStore.aiOnboardingShown) {
+            showAiOnboardingDialog = true
         }
     }
 
@@ -764,11 +780,11 @@ private fun ArthaSutraRoot(
                                     "portfolio" -> "Portfolio (Zerodha)"
                                     "ai_setup" -> "AI Setup"
                                     else -> when (pagerState.currentPage) {
-                                        0 -> "Goals"
-                                        1 -> "Today's Market"
-                                        2 -> "Playground"
-                                        3 -> "Chat"
-                                        else -> "Watchlist"
+                                        0 -> "Play n Learn"
+                                        1 -> "Ask AI"
+                                        2 -> "Goals"
+                                        3 -> "Watchlist"
+                                        else -> "Today's Market"
                                     }
                                 },
                                 fontWeight = FontWeight.SemiBold,
@@ -865,6 +881,18 @@ private fun ArthaSutraRoot(
                     NavigationBarItem(
                         selected = pagerState.currentPage == 0,
                         onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                        icon = { Icon(Icons.Rounded.SportsEsports, contentDescription = "Play n Learn") },
+                        label = { Text("Play", maxLines = 1) },
+                    )
+                    NavigationBarItem(
+                        selected = pagerState.currentPage == 1,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Ask AI") },
+                        label = { Text("Ask AI", maxLines = 1) },
+                    )
+                    NavigationBarItem(
+                        selected = pagerState.currentPage == 2,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
                         icon = {
                             BadgedBox(
                                 badge = {
@@ -881,28 +909,16 @@ private fun ArthaSutraRoot(
                         label = { Text("Goals", maxLines = 1) },
                     )
                     NavigationBarItem(
-                        selected = pagerState.currentPage == 1,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                        icon = { Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = "Market") },
-                        label = { Text("Market", maxLines = 1) },
-                    )
-                    NavigationBarItem(
-                        selected = pagerState.currentPage == 2,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                        icon = { Icon(Icons.Rounded.SportsEsports, contentDescription = "Playground") },
-                        label = { Text("Play", maxLines = 1) },
-                    )
-                    NavigationBarItem(
                         selected = pagerState.currentPage == 3,
                         onClick = { scope.launch { pagerState.animateScrollToPage(3) } },
-                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Chat") },
-                        label = { Text("Chat", maxLines = 1) },
+                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
+                        label = { Text("Watch", maxLines = 1) },
                     )
                     NavigationBarItem(
                         selected = pagerState.currentPage == 4,
                         onClick = { scope.launch { pagerState.animateScrollToPage(4) } },
-                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = "Watchlist") },
-                        label = { Text("Watch", maxLines = 1) },
+                        icon = { Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = "Market") },
+                        label = { Text("Market", maxLines = 1) },
                     )
                 }
             }
@@ -1319,8 +1335,16 @@ private fun ArthaSutraRoot(
                         state = pagerState,
                         beyondViewportPageCount = 4,
                     ) { page ->
+                        val exhaustedProviders = remember(agentHubState.provider, agentHubState.usage) {
+                            if (agentHubState.usage.approvalRequired || agentHubState.usage.remainingToday == 0) {
+                                val p = agentHubState.provider.trim().lowercase()
+                                if (p.isNotBlank()) setOf(p) else emptySet()
+                            } else {
+                                emptySet()
+                            }
+                        }
                         when (page) {
-                            0 -> GoalsTab(
+                            2 -> GoalsTab(
                                 hubState = agentHubState,
                                 isRefreshing = isRefreshing,
                                 isRunningAgent = isRunningAgent,
@@ -1436,7 +1460,7 @@ private fun ArthaSutraRoot(
                                 onOpenUrl = onOpenExternal,
                                 onOpenAiSetupTab = { activeOverlay = "ai_setup" },
                             )
-                            1 -> MarketTab(
+                            4 -> MarketTab(
                                 marketJson = marketTodayJson,
                                 isRefreshing = isRefreshing,
                                 onRefresh = {
@@ -1444,7 +1468,7 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenCustomTab,
                             )
-                            2 -> PlaygroundTab(
+                            0 -> PlaygroundTab(
                                 simulationJson = simulationJson,
                                 agentSuggestions = agentHubState.suggestions,
                                 gameStateJson = gameStateJson,
@@ -1467,7 +1491,7 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenAiChat = { prompt ->
                                     aiChatInitialPrompt = prompt
-                                    scope.launch { pagerState.animateScrollToPage(3) }
+                                    scope.launch { pagerState.animateScrollToPage(1) }
                                 },
                                 onStartGame = { topic, newSession, onDone ->
                                     scope.launch {
@@ -1582,11 +1606,12 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenUrl = onOpenExternal,
                             )
-                            3 -> AiChatScreen(
+                            1 -> AiChatScreen(
                                 initialPrompt = aiChatInitialPrompt,
                                 activeProvider = agentHubState.provider,
                                 activeModelId = agentHubState.modelId,
                                 availableModels = agentHubState.models,
+                                exhaustedProviders = exhaustedProviders,
                                 runsToday = agentHubState.usage.runsToday,
                                 dailyQuotaLimit = agentHubState.usage.effectiveDailyLimit,
                                 remainingToday = agentHubState.usage.remainingToday,
@@ -1645,7 +1670,7 @@ private fun ArthaSutraRoot(
                                 },
                                 onOpenAiSetup = { activeOverlay = "ai_setup" },
                             )
-                            4 -> WatchlistTab(
+                            3 -> WatchlistTab(
                                 items = watchlistItems,
                                 isRefreshing = isRefreshing,
                                 onRefresh = { scope.launch { refreshWatchlist() } },
@@ -1682,6 +1707,50 @@ private fun ArthaSutraRoot(
                 }
             }
         }
+    }
+
+    if (showAiOnboardingDialog && isLoggedIn) {
+        AlertDialog(
+            onDismissRequest = {
+                tokenStore.aiOnboardingShown = true
+                showAiOnboardingDialog = false
+            },
+            shape = RoundedCornerShape(26.dp),
+            title = {
+                Text(
+                    "Set up AI to unlock full power",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    "Connect a free Gemini/OpenAI/Claude key once to enable Live Research Agents & custom insights. You can still play the 500-scenario quiz & MCP Chat for free anytime.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        tokenStore.aiOnboardingShown = true
+                        showAiOnboardingDialog = false
+                        activeOverlay = "ai_setup"
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text("Set Up AI →", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        tokenStore.aiOnboardingShown = true
+                        showAiOnboardingDialog = false
+                    },
+                ) {
+                    Text("Skip for now")
+                }
+            },
+        )
     }
 
     if (showLoginThemeSheet && !isLoggedIn) {

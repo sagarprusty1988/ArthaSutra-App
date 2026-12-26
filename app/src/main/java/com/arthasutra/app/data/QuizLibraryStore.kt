@@ -106,6 +106,8 @@ data class QuizChapter(
     val totalCount: Int,
     val masteredCount: Int,
     val isComplete: Boolean,
+    val badgeEmoji: String = "🏅",
+    val badgeTitle: String = "$topic Pro",
 )
 
 data class QuizLocalProgress(
@@ -282,14 +284,24 @@ class QuizLibraryStore(private val context: Context) {
         }
         return grouped.map { (topic, list) ->
             val masteredCount = list.count { it.id in progress.masteredIds }
+            val (badgeEmoji, badgeTitle) = badgeForTopic(topic)
             QuizChapter(
                 topic = topic,
                 emoji = list.firstOrNull { it.emoji.isNotBlank() }?.emoji ?: "📘",
                 totalCount = list.size,
                 masteredCount = masteredCount,
                 isComplete = list.isNotEmpty() && masteredCount >= list.size,
+                badgeEmoji = badgeEmoji,
+                badgeTitle = badgeTitle,
             )
         }
+    }
+
+    /**
+     * Returns all completed chapters (earned badges) for the given level.
+     */
+    fun earnedBadges(levelId: String): List<QuizChapter> {
+        return getChapters(levelId).filter { it.isComplete }
     }
 
     /**
@@ -578,6 +590,38 @@ class QuizLibraryStore(private val context: Context) {
                 "super_expert" -> "Grandmaster"
                 else -> "Rookie"
             }
+        }
+
+        private val CHAPTER_BADGE_MAP: Map<String, Pair<String, String>> = mapOf(
+            "asset allocation" to ("⚖️" to "Asset Architect"),
+            "capital allocation" to ("🏗️" to "Capital Boss"),
+            "direct vs regular mf" to ("💸" to "Fee Hawk"),
+            "discount rates" to ("📐" to "Rate Wizard"),
+            "diversification" to ("🎯" to "Balance Pro"),
+            "earnings reaction" to ("📰" to "Earnings Ace"),
+            "emergency & cash" to ("🏦" to "Cash Guard"),
+            "event volatility" to ("🌪️" to "Calm Trader"),
+            "f&o basics" to ("⚡" to "Risk Tactician"),
+            "fomo & hype" to ("🛡️" to "FOMO Shield"),
+            "fx & export plays" to ("🌍" to "FX Navigator"),
+            "factor exposure" to ("🧬" to "Factor Quant"),
+            "global liquidity" to ("🌊" to "Macro Surfer"),
+            "governance & balance sheet" to ("🔍" to "Audit Sleuth"),
+            "market breadth" to ("📊" to "Breadth Scout"),
+            "performance chasing" to ("🧊" to "Cool Head"),
+            "portfolio cleanup" to ("🧹" to "Clutter Cutter"),
+            "portfolio construction" to ("🧩" to "Builder Pro"),
+            "rbi policy" to ("🏛️" to "Policy Watcher"),
+            "risk management" to ("🦺" to "Risk Guardian"),
+            "sip discipline" to ("📈" to "SIP Ninja"),
+            "stcg vs ltcg" to ("🧾" to "Tax Saver"),
+            "valuation & cycles" to ("⏳" to "Cycle Reader"),
+        )
+
+        fun badgeForTopic(topic: String): Pair<String, String> {
+            val clean = topic.trim()
+            return CHAPTER_BADGE_MAP[clean.lowercase()]
+                ?: ("🏅" to "${clean.ifBlank { "Quiz" }} Pro")
         }
 
         @Volatile

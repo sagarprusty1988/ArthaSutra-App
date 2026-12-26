@@ -8,8 +8,12 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arthasutra.app.data.ModelOption
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
@@ -94,6 +99,7 @@ private data class ChatMessage(
     val text: String,
     val nextQuestions: List<String> = emptyList(),
     val isError: Boolean = false,
+    val isAnimated: Boolean = false,
 )
 
 private val FALLBACK_MODELS = listOf(
@@ -168,6 +174,7 @@ fun AiChatScreen(
     activeProvider: String = "gemini",
     activeModelId: String = "gemini-3.1-flash-lite",
     availableModels: List<ModelOption> = emptyList(),
+    exhaustedProviders: Set<String> = emptySet(),
     runsToday: Int = 0,
     dailyQuotaLimit: Int = 4,
     remainingToday: Int = 4,
@@ -322,6 +329,7 @@ fun AiChatScreen(
                 text = safeReply,
                 nextQuestions = nextQs,
                 isError = !result.ok,
+                isAnimated = result.ok,
             )
             messages.add(aiMsg)
             isSending = false
@@ -391,19 +399,48 @@ fun AiChatScreen(
                 ) {
                     modelCatalog.forEach { opt ->
                         val isActive = opt.modelId.equals(selectedModelId, ignoreCase = true)
+                        val isExhausted = opt.provider.lowercase() in exhaustedProviders
                         DropdownMenuItem(
                             text = {
                                 Column {
-                                    Text(
-                                        opt.label.ifBlank { opt.modelId },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (isExhausted) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(colors.red),
+                                            )
+                                        }
+                                        Text(
+                                            opt.label.ifBlank { opt.modelId },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isExhausted) colors.red else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        if (isExhausted) {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = colors.red.copy(alpha = 0.14f),
+                                            ) {
+                                                Text(
+                                                    "Quota done",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.red,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
                                         opt.providerLabel.ifBlank { opt.provider.replaceFirstChar { it.uppercase() } } +
                                             if (opt.badge.isNotBlank()) " · ${opt.badge}" else "",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isExhausted) colors.red.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             },
@@ -806,7 +843,45 @@ private fun GeminiStyleMessageRow(
             }
         }
     } else {
-        // Left-aligned borderless minimal AI reply
+        // Left-aligned borderless minimal AI reply with Gemini-style typewriter streaming
+        val shouldAnimate = message.isAnimated && !message.isError
+        var visibleChars by remember(message.id) {
+            mutableStateOf(if (shouldAnimate) 0 else message.text.length)
+        }
+        var typingDone by remember(message.id) {
+            mutableStateOf(!shouldAnimate)
+        }
+        var showCursor by remember(message.id) { mutableStateOf(shouldAnimate) }
+
+        LaunchedEffect(message.id, shouldAnimate) {
+            if (!shouldAnimate) return@LaunchedEffect
+            var cur = visibleChars
+            val total = message.text.length
+            while (cur < total && !typingDone) {
+                delay(16L)
+                cur = (cur + 2).coerceAtMost(total)
+                visibleChars = cur
+            }
+            typingDone = true
+        }
+
+        LaunchedEffect(message.id, typingDone) {
+            if (typingDone) {
+                showCursor = false
+                return@LaunchedEffect
+            }
+            while (!typingDone) {
+                showCursor = !showCursor
+                delay(400L)
+            }
+        }
+
+        val displayedText = if (typingDone) {
+            message.text
+        } else {
+            message.text.take(visibleChars) + if (showCursor) "▌" else ""
+        }
+
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -814,7 +889,13 @@ private fun GeminiStyleMessageRow(
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !typingDone) {
+                        visibleChars = message.text.length
+                        typingDone = true
+                        showCursor = false
+                    },
             ) {
                 Box(
                     modifier = Modifier
@@ -836,7 +917,7 @@ private fun GeminiStyleMessageRow(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        message.text,
+                        displayedText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (message.isError) colors.red else MaterialTheme.colorScheme.onSurface,
                     )
@@ -872,7 +953,10 @@ private fun GeminiStyleMessageRow(
                 }
             }
 
-            if (showNextQuestions && message.nextQuestions.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = showNextQuestions && typingDone && message.nextQuestions.isNotEmpty(),
+                enter = fadeIn(animationSpec = tween(260)),
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),

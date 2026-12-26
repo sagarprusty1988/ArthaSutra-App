@@ -78,6 +78,10 @@ class TokenStore(
         get() = prefs.getString(KEY_CONNECTOR_PREFIX, "") ?: ""
         set(value) = prefs.edit().putString(KEY_CONNECTOR_PREFIX, value).apply()
 
+    var aiOnboardingShown: Boolean
+        get() = prefs.getBoolean(KEY_AI_ONBOARDING_SHOWN, false)
+        set(value) = prefs.edit().putBoolean(KEY_AI_ONBOARDING_SHOWN, value).apply()
+
     fun isLoggedIn(): Boolean = accessToken.isNotBlank()
 
     fun clearSession() {
@@ -107,6 +111,7 @@ class TokenStore(
         private const val KEY_DISCLAIMER_SYNCED = "disclaimer_synced"
         private const val KEY_CONNECTOR_URL = "connector_url"
         private const val KEY_CONNECTOR_PREFIX = "connector_prefix"
+        private const val KEY_AI_ONBOARDING_SHOWN = "ai_onboarding_shown"
 
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"
